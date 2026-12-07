@@ -18934,13 +18934,15 @@ impl SessionManager {
         let parsed_detail = quota_detail_json
           .as_deref()
           .and_then(|s| serde_json::from_str::<QuotaDetail>(s).ok());
+        let missing_quota = quota_text.is_none() && parsed_detail.is_none();
+        let account_key = AccountKey {
+          provider_id: pid.clone(),
+          uuid: norm_uuid.clone(),
+        };
         self
           .apply_detected_metadata(
             app,
-            AccountKey {
-              provider_id: pid,
-              uuid: norm_uuid,
-            },
+            account_key.clone(),
             view_instance_id,
             if identity.is_empty() { None } else { Some(identity) },
             None,
@@ -18950,6 +18952,51 @@ impl SessionManager {
             parsed_detail,
           )
           .await;
+        if missing_quota
+          && (pid.is_muse() || pid.is_hark() || pid.is_xiaodou() || pid.is_dot())
+        {
+          let still_missing = {
+            let locked = self.inner.lock().await;
+            locked
+              .store
+              .accounts
+              .iter()
+              .find(|a| a.provider_id == pid && a.uuid == norm_uuid)
+              .is_some_and(|a| a.quota_text.is_none() && a.quota_detail.is_none())
+          };
+          if still_missing {
+            static MOBILE_QUOTA_SYNC_DEBOUNCE: std::sync::OnceLock<
+              std::sync::Mutex<HashMap<String, std::time::Instant>>,
+            > = std::sync::OnceLock::new();
+            let cache =
+              MOBILE_QUOTA_SYNC_DEBOUNCE.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+            let cache_key = format!("{}:{}", pid.as_str(), norm_uuid);
+            let should_sync = if let Ok(mut map) = cache.lock() {
+              let now = std::time::Instant::now();
+              let recent = map
+                .get(&cache_key)
+                .is_some_and(|t| now.duration_since(*t).as_secs() < 15);
+              if !recent {
+                map.insert(cache_key, now);
+                true
+              } else {
+                false
+              }
+            } else {
+              false
+            };
+            if should_sync {
+              let mgr_q = Arc::clone(self);
+              let app_q = app.clone();
+              tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                let _ = mgr_q
+                  .refresh_lightweight_account_status(&app_q, account_key, false)
+                  .await;
+              });
+            }
+          }
+        }
       }
       MobileSessionEvent::SessionFailed {
         switch_seq,
@@ -18979,7 +19026,7 @@ impl SessionManager {
         switch_seq,
         view_instance_id,
       } => {
-        let (snap, closed_xiaodou_key) = {
+        let (snap, closed_sync_key) = {
           let mut locked = self.inner.lock().await;
           let matched_key = locked
             .active_slot
@@ -18991,19 +19038,27 @@ impl SessionManager {
           };
           locked.active_slot = None;
           locked.pending_external_auth = None;
-          let xd_key = if active_key.provider_id.is_xiaodou() {
+          let sync_key = if active_key.provider_id.is_muse()
+            || active_key.provider_id.is_hark()
+            || active_key.provider_id.is_xiaodou()
+            || active_key.provider_id.is_cue()
+            || active_key.provider_id.is_dot()
+          {
             Some(active_key)
           } else {
             None
           };
-          (Self::snapshot_from_locked(&locked), xd_key)
+          (Self::snapshot_from_locked(&locked), sync_key)
         };
         self.emit_snapshot(app, &snap);
-        if let Some(xd_key) = closed_xiaodou_key {
-          let mgr_xd = Arc::clone(self);
-          let app_xd = app.clone();
+        if let Some(sync_key) = closed_sync_key {
+          let mgr_sync = Arc::clone(self);
+          let app_sync = app.clone();
           tauri::async_runtime::spawn(async move {
-            let _ = mgr_xd.refresh_lightweight_account_status(&app_xd, xd_key, true).await;
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            let _ = mgr_sync
+              .refresh_lightweight_account_status(&app_sync, sync_key, false)
+              .await;
           });
         }
       }

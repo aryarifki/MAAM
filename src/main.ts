@@ -182,6 +182,32 @@ async function refreshProxyHealth(providerId: ProviderId): Promise<void> {
 
 const ICON_PROXY_STATUS = `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M2.3 8h11.4"/><path d="M8 2a8.6 8.6 0 0 1 2.4 6A8.6 8.6 0 0 1 8 14a8.6 8.6 0 0 1-2.4-6A8.6 8.6 0 0 1 8 2z"/></svg>`;
 
+type KuncungIpEntry = {
+  ip: string;
+  port: string;
+  country: string;
+  isp: string;
+};
+
+type KuncungPresetData = {
+  sourceUrl: string;
+  ipListUrl: string;
+  bugs: string[];
+  workers: string[];
+  protocols: string[];
+  modes: string[];
+  ipEntries: KuncungIpEntry[];
+  totalIps: number;
+  fetchedAtMs: number;
+};
+
+type ProxyErrorLogEntry = {
+  timestampMs: number;
+  stage: string;
+  message: string;
+  detail?: string | null;
+};
+
 type ModalMode =
   | { kind: "none" }
   | ({ kind: "add"; providerId: ProviderId } & AccountDraft)
@@ -214,6 +240,20 @@ type ModalMode =
       relaySaving?: boolean;
       relayError?: string;
       relaySavedMsg?: string;
+      kuncungOpen?: boolean;
+      kuncungLoading?: boolean;
+      kuncungGenerating?: boolean;
+      kuncungError?: string;
+      kuncungData?: KuncungPresetData | null;
+      kuncungBug?: string;
+      kuncungWorker?: string;
+      kuncungProtocol?: string;
+      kuncungMode?: string;
+      kuncungPath?: string;
+      kuncungOutput?: string;
+      errorLogsOpen?: boolean;
+      errorLogsLoading?: boolean;
+      errorLogs?: ProxyErrorLogEntry[];
     }
   | {
       kind: "group";
@@ -255,6 +295,7 @@ type ModalMode =
       saving?: boolean;
     }
   | { kind: "delete-group"; group: GroupChatRecord }
+  | { kind: "group-actions"; group: GroupChatRecord; busy?: boolean }
   | {
       kind: "settings";
       minimizeToTray: boolean;
@@ -1033,6 +1074,33 @@ let mobileQuickMenuOpen = false;
 let mobileContactQuery = "";
 let mobileMessagesQuery = "";
 let mobileGroupToolsOpen = false;
+let suppressNextGroupClickUntil = 0;
+
+async function duplicateGroupChat(group: GroupChatRecord): Promise<void> {
+  const dupName = `${group.name} (${t("副本")})`;
+  const prevIds = new Set((snapshot?.groupChats ?? []).map((g) => g.id));
+  viewMode = "groups";
+  const created = await callCommand("create_group_chat", {
+    name: dupName,
+    members: group.members,
+  });
+  if (!created || !snapshot) return;
+  const hasKnowledge =
+    Boolean(group.sharedContext?.trim()) ||
+    (group.sharedSkills?.length ?? 0) > 0 ||
+    (group.memberRoles?.length ?? 0) > 0;
+  if (!hasKnowledge) return;
+  const newest = snapshot.groupChats
+    .filter((g) => !prevIds.has(g.id) && g.name === dupName)
+    .sort((a, b) => b.createdAtMs - a.createdAtMs)[0];
+  if (!newest) return;
+  await callCommand("update_group_knowledge", {
+    groupId: newest.id,
+    sharedContext: group.sharedContext ?? "",
+    sharedSkills: group.sharedSkills ?? [],
+    memberRoles: group.memberRoles ?? [],
+  });
+}
 let autoPromptedUpdateVersion: string | null = null;
 const MOBILE_COLLAPSED_GROUPS_KEY = "maam.mobile.collapsedGroups";
 const DESKTOP_COLLAPSED_GROUPS_KEY = "maam.desktop.collapsedGroups";
@@ -2099,7 +2167,7 @@ function renderDesktopLeftRail(state: ManagerSnapshot): string {
           <span>${updateState.result?.hasUpdate ? t("新版") : t("更新")}</span>
           ${updateState.result?.hasUpdate ? `<span class="update-dot" aria-hidden="true"></span>` : ""}
         </button>
-        <button id="community-btn" class="wx-rail-util-btn" title="${tHtml("加入 AI 交流群 · QQ 1134249277")}" type="button">
+        <button id="community-btn" class="wx-rail-util-btn" title="${tHtml("Komunitas & Diskusi")}" type="button">
           ${ICON_COMMUNITY}
           <span>${tHtml("交流群")}</span>
         </button>
@@ -4432,46 +4500,35 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
   }
   if (modal.kind === "community") {
     const info = modal.data;
-    const qqQrSrc = info?.qrDataUrl || "/community-qr.jpg";
-    const wechatQrSrc = info?.wechatQrDataUrl || "/community-wechat-qr.jpg";
-    const groupNumber = info?.wechatId || "1134249277";
-    const telegramUrl = info?.telegramUrl || "https://t.me/+MvesIGdQFGxiODk9";
-    const qrBody = modal.loading
-      ? `<div class="community-qr-placeholder"><div class="community-spinner"></div><span>${tHtml("正在获取最新交流群二维码…")}</span></div>`
-      : `
-        <div class="community-qr-grid">
-          <div class="community-qr-item">
-            <div class="community-qr-label">${tHtml("QQ 交流群")}</div>
-            <div class="community-qr-frame"><img src="${escapeHtml(qqQrSrc)}" alt="${tHtml("QQ交流群二维码")}" class="community-qr-img" /></div>
-          </div>
-          <div class="community-qr-item">
-            <div class="community-qr-label">${tHtml("微信交流群")}</div>
-            <div class="community-qr-frame"><img src="${escapeHtml(wechatQrSrc)}" alt="${tHtml("微信交流群二维码")}" class="community-qr-img" /></div>
-          </div>
-        </div>
-      `;
+    const telegramUrl = info?.telegramUrl?.trim() || "https://t.me/aveniumchat";
+    const githubUrl =
+      info?.githubUrl?.trim() || "https://github.com/ldjx7/multi-agent-account-manager/discussions";
 
     return `
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
         <div class="modal-card community-modal-card">
-          <div class="modal-title">${escapeHtml(t(info?.title || "加入「叠号」AI交流群"))}</div>
-          <div class="modal-desc">${escapeHtml(t(info?.subtitle || "问题反馈 · 许愿新 AI 平台适配 · 交流多账号玩法"))}</div>
-          <div class="community-qr-stage">${qrBody}</div>
-          <div class="community-tip-box">${escapeHtml(t(info?.groupTip || "可扫码加入 QQ 群（群号 1134249277）或微信群，也可直接加入 Telegram 群组。"))}</div>
-          <div class="community-wechat-row">
-            <span>${tHtml("QQ 群号：")}<code>${escapeHtml(groupNumber)}</code></span>
-            <button id="community-copy-wechat-btn" class="btn mini-test-btn" data-copy-wechat="${escapeHtml(groupNumber)}" type="button">${tHtml("复制群号")}</button>
+          <div class="modal-title">${escapeHtml(t(info?.title || "Komunitas Muse Account Manager"))}</div>
+          <div class="modal-desc">${escapeHtml(t(info?.subtitle || "Channel Telegram resmi & GitHub Discussions repositori sumber"))}</div>
+          <div class="community-tip-box">${escapeHtml(t(info?.groupTip || "Bergabung dengan Channel Telegram Avenium atau buka GitHub Discussions repositori sumber untuk diskusi dan masukan."))}</div>
+          <div class="community-links-stack">
+            <div class="community-link-card">
+              <div class="community-link-meta">
+                <div class="community-link-title">${tHtml("Channel Telegram")}</div>
+                <div class="community-link-url">${escapeHtml(telegramUrl)}</div>
+              </div>
+              <button id="community-open-telegram-btn" class="btn primary mini-test-btn" data-telegram-url="${escapeHtml(telegramUrl)}" type="button">${tHtml("Buka Telegram")}</button>
+              <button id="community-copy-telegram-btn" class="btn mini-test-btn" data-copy-telegram="${escapeHtml(telegramUrl)}" type="button">${tHtml("Salin Tautan")}</button>
+            </div>
+            <div class="community-link-card">
+              <div class="community-link-meta">
+                <div class="community-link-title">${tHtml("GitHub Discussions (Repo Sumber)")}</div>
+                <div class="community-link-url">${escapeHtml(githubUrl)}</div>
+              </div>
+              <button id="community-open-github-btn" class="btn mini-test-btn" data-github-url="${escapeHtml(githubUrl)}" type="button">${tHtml("GitHub 讨论区")}</button>
+            </div>
           </div>
-          <div class="community-wechat-row">
-            <span>${tHtml("Telegram 群组：")}</span>
-            <button id="community-open-telegram-btn" class="btn mini-test-btn" data-telegram-url="${escapeHtml(telegramUrl)}" type="button">${tHtml("打开 Telegram 群")}</button>
-            <button id="community-copy-telegram-btn" class="btn mini-test-btn" data-copy-telegram="${escapeHtml(telegramUrl)}" type="button">${tHtml("复制链接")}</button>
-          </div>
-          ${info?.updatedAt ? `<div class="modal-hint">${tHtml("更新时间：{0}", escapeHtml(info.updatedAt))}</div>` : ""}
           <div class="modal-footer">
             <button id="modal-cancel-btn" class="btn" type="button">${tHtml("关闭")}</button>
-            <button id="community-open-github-btn" class="btn" data-github-url="${escapeHtml(info?.githubUrl || "https://github.com/aryarifki/MAAM/discussions")}" type="button">${tHtml("GitHub 讨论区")}</button>
-            <button id="community-refresh-btn" class="btn primary" type="button" ${modal.loading ? "disabled" : ""}>${modal.loading ? t("刷新中...") : t("刷新二维码")}</button>
           </div>
         </div>
       </div>
@@ -5587,6 +5644,28 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       </div>
     `;
   }
+  if (modal.kind === "group-actions") {
+    const busyAct = Boolean(modal.busy);
+    return `
+      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+        <div class="modal-card group-actions-sheet">
+          <div class="modal-title">${escapeHtml(modal.group.name)}</div>
+          <div class="modal-desc">${tHtml("{0} 位成员 · Pilih tindakan cepat grup", modal.group.members.length)}</div>
+          <div class="group-actions-list">
+            <button id="group-action-duplicate-btn" class="btn group-actions-item" type="button" ${busyAct ? "disabled" : ""}>
+              <span>${busyAct ? tHtml("Menduplikasi...") : tHtml("Duplikat Grup")}</span>
+            </button>
+            <button id="group-action-delete-btn" class="btn danger-outline group-actions-item" type="button" ${busyAct ? "disabled" : ""}>
+              <span>${tHtml("删除群聊")}</span>
+            </button>
+          </div>
+          <div class="modal-footer">
+            <button id="modal-cancel-btn" class="btn" type="button" ${busyAct ? "disabled" : ""}>${tHtml("取消")}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
   if (modal.kind === "proxy-pool") {
     const ppModal = modal;
     const pools = state.proxyPools ?? [];
@@ -5881,6 +5960,125 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             </div>
           </div>
           ${ppModal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(ppModal.error))}</div>` : ""}
+          <div class="kuncung-preset-box">
+            <div class="kuncung-preset-header">
+              <span class="modal-desc" style="margin:0;font-weight:600;">${tHtml("Preset Live kuncung.pages.dev (MR44J Rotate Proxy)")}</span>
+              <div style="display:flex;gap:6px;">
+                <button id="kuncung-sync-btn" class="btn mini-test-btn" type="button" ${ppModal.kuncungLoading || busyPool ? "disabled" : ""}>${ppModal.kuncungLoading ? tHtml("Menyinkronkan...") : tHtml("Sinkronkan Preset")}</button>
+                <button id="kuncung-toggle-btn" class="btn mini-test-btn" type="button">${ppModal.kuncungOpen ? tHtml("Tutup") : tHtml("Buka")}</button>
+              </div>
+            </div>
+            ${
+              ppModal.kuncungOpen
+                ? `
+                  <div class="kuncung-preset-body">
+                    <div class="modal-hint" style="margin:0;">
+                      ${
+                        isDesktop
+                          ? tHtml("Mengikuti daftar Bug, Worker, Protokol, dan IP:PORT langsung dari kuncung.pages.dev secara otomatis.")
+                          : tHtml("kuncung.pages.dev menghasilkan URI VLESS/Trojan (bukan HTTP/SOCKS5). Salin URI ini ke NekoBox/v2rayNG, lalu arahkan proxy pool aplikasi ke port lokalnya.")
+                      }
+                    </div>
+                    ${ppModal.kuncungError ? `<div class="update-error-box" role="alert">${escapeHtml(ppModal.kuncungError)}</div>` : ""}
+                    ${
+                      ppModal.kuncungData
+                        ? `
+                          <div class="kuncung-grid">
+                            <div>
+                              <label class="modal-desc" for="kuncung-mode-select">${tHtml("Mode")}</label>
+                              <select id="kuncung-mode-select" class="modal-input modal-select" ${ppModal.kuncungGenerating ? "disabled" : ""}>
+                                ${ppModal.kuncungData.modes
+                                  .map((m) => `<option value="${escapeHtml(m)}" ${ppModal.kuncungMode === m ? "selected" : ""}>${escapeHtml(m.toUpperCase())}</option>`)
+                                  .join("")}
+                              </select>
+                            </div>
+                            <div>
+                              <label class="modal-desc" for="kuncung-protocol-select">${tHtml("Protokol")}</label>
+                              <select id="kuncung-protocol-select" class="modal-input modal-select" ${ppModal.kuncungGenerating ? "disabled" : ""}>
+                                ${ppModal.kuncungData.protocols
+                                  .map((p) => `<option value="${escapeHtml(p)}" ${ppModal.kuncungProtocol === p ? "selected" : ""}>${escapeHtml(p.toUpperCase())}</option>`)
+                                  .join("")}
+                              </select>
+                            </div>
+                            <div>
+                              <label class="modal-desc" for="kuncung-bug-select">${tHtml("Domain Bug ({0})", ppModal.kuncungData.bugs.length)}</label>
+                              <select id="kuncung-bug-select" class="modal-input modal-select" ${ppModal.kuncungGenerating ? "disabled" : ""}>
+                                ${ppModal.kuncungData.bugs
+                                  .map((b) => `<option value="${escapeHtml(b)}" ${ppModal.kuncungBug === b ? "selected" : ""}>${escapeHtml(b)}</option>`)
+                                  .join("")}
+                              </select>
+                            </div>
+                            <div>
+                              <label class="modal-desc" for="kuncung-worker-select">${tHtml("Worker ({0})", ppModal.kuncungData.workers.length)}</label>
+                              <select id="kuncung-worker-select" class="modal-input modal-select" ${ppModal.kuncungGenerating ? "disabled" : ""}>
+                                ${ppModal.kuncungData.workers
+                                  .map((w) => `<option value="${escapeHtml(w)}" ${ppModal.kuncungWorker === w ? "selected" : ""}>${escapeHtml(w)}</option>`)
+                                  .join("")}
+                              </select>
+                            </div>
+                          </div>
+                          <div class="sync-inline-row">
+                            <input id="kuncung-path-input" class="modal-input" maxlength="128" placeholder="/1.1.1.1:443" value="${escapeHtml(ppModal.kuncungPath ?? "")}" ${ppModal.kuncungGenerating ? "disabled" : ""} />
+                            <button id="kuncung-random-ip-btn" class="btn mini-test-btn" type="button" ${ppModal.kuncungData.ipEntries.length === 0 || ppModal.kuncungGenerating ? "disabled" : ""}>${tHtml("Acak IP ({0})", ppModal.kuncungData.totalIps)}</button>
+                            <button id="kuncung-generate-btn" class="btn primary mini-test-btn" type="button" ${ppModal.kuncungGenerating ? "disabled" : ""}>${ppModal.kuncungGenerating ? tHtml("Membuat...") : tHtml("Generate URI")}</button>
+                          </div>
+                          ${
+                            ppModal.kuncungOutput
+                              ? `
+                                <div class="kuncung-output-box">${escapeHtml(ppModal.kuncungOutput)}</div>
+                                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                                  <button id="kuncung-copy-uri-btn" class="btn mini-test-btn" type="button">${tHtml("Salin URI")}</button>
+                                  ${isDesktop ? `<button id="kuncung-use-sub-btn" class="btn primary mini-test-btn" type="button">${tHtml("Pakai di Subscription")}</button>` : ""}
+                                </div>
+                              `
+                              : ""
+                          }
+                        `
+                        : `<div class="modal-hint">${tHtml("Klik \"Sinkronkan Preset\" untuk memuat daftar bug, worker, dan IP:PORT terbaru dari kuncung.pages.dev.")}</div>`
+                    }
+                  </div>
+                `
+                : ""
+            }
+          </div>
+          <div class="proxy-error-log-box">
+            <div class="proxy-error-log-header">
+              <span class="modal-desc" style="margin:0;font-weight:600;">${tHtml("Log Error Proxy ({0})", (ppModal.errorLogs ?? []).length)}</span>
+              <div style="display:flex;gap:6px;">
+                <button id="proxy-error-log-refresh-btn" class="btn mini-test-btn" type="button" ${ppModal.errorLogsLoading ? "disabled" : ""}>${tHtml("Muat Ulang")}</button>
+                <button id="proxy-error-log-copy-btn" class="btn mini-test-btn" type="button" ${(ppModal.errorLogs ?? []).length === 0 ? "disabled" : ""}>${tHtml("Salin Log")}</button>
+                <button id="proxy-error-log-clear-btn" class="btn mini-test-btn" type="button" ${(ppModal.errorLogs ?? []).length === 0 ? "disabled" : ""}>${tHtml("Bersihkan")}</button>
+                <button id="proxy-error-log-toggle-btn" class="btn mini-test-btn" type="button">${ppModal.errorLogsOpen ? tHtml("Tutup") : tHtml("Lihat")}</button>
+              </div>
+            </div>
+            ${
+              ppModal.errorLogsOpen
+                ? `
+                  <div class="proxy-error-log-list">
+                    ${
+                      (ppModal.errorLogs ?? []).length === 0
+                        ? `<div class="modal-hint">${tHtml("Belum ada error proxy yang tercatat.")}</div>`
+                        : (ppModal.errorLogs ?? [])
+                            .map((entry) => {
+                              const timeStr = new Date(entry.timestampMs).toLocaleTimeString();
+                              return `
+                                <div class="proxy-error-log-item">
+                                  <div class="proxy-error-log-meta">
+                                    <span>[${escapeHtml(entry.stage)}]</span>
+                                    <span>${escapeHtml(timeStr)}</span>
+                                  </div>
+                                  <div>${escapeHtml(entry.message)}</div>
+                                  ${entry.detail ? `<div style="opacity:0.8;margin-top:2px;word-break:break-all;">${escapeHtml(entry.detail)}</div>` : ""}
+                                </div>
+                              `;
+                            })
+                            .join("")
+                    }
+                  </div>
+                `
+                : ""
+            }
+          </div>
           <div class="modal-footer">
             ${editing ? `<button id="pool-delete-btn" class="btn danger-outline left-action" type="button" ${saving ? "disabled" : ""}>${tHtml("删除此池")}</button>` : ""}
             <button id="modal-cancel-btn" class="btn" type="button" ${saving ? "disabled" : ""}>${tHtml("取消")}</button>
@@ -7072,7 +7270,7 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
             <span class="me-cell-icon">${ICON_COMMUNITY}</span>
             <span class="me-cell-main">
               <span class="me-cell-label">${tHtml("AI 交流群")}</span>
-              <span class="me-cell-sub">${tHtml("QQ 群 1134249277 · 微信群 · Telegram 群")}</span>
+              <span class="me-cell-sub">${tHtml("Channel Telegram & GitHub Discussions")}</span>
             </span>
             <span class="me-cell-arrow">›</span>
           </button>
@@ -9070,8 +9268,10 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                   ${canPinRound ? `<button id="group-pin-round-btn" class="btn knowledge-btn" type="button">${ICON_PIN}<span>${tHtml("沉淀结论")}</span></button>` : ""}
                   <button id="group-knowledge-btn" class="btn knowledge-btn" type="button">${tHtml("知识库{0}", knowledgeCount > 0 ? `<span class="count-badge">${knowledgeCount}</span>` : "")}</button>
                   <button id="group-edit-members-btn" class="btn" type="button">${tHtml("编辑成员")}</button>
+                  <button id="group-duplicate-btn" class="btn" type="button">${tHtml("Duplikat Grup")}</button>
                   <button id="group-export-md-btn" class="btn" type="button" ${activeGroup.messages.length === 0 ? "disabled" : ""}>${tHtml("导出")}</button>
                   <button id="group-clear-msgs-btn" class="btn" type="button" ${activeGroup.messages.length === 0 ? "disabled" : ""}>${tHtml("清空")}</button>
+                  <button id="group-delete-btn" class="btn danger-outline" type="button">${tHtml("删除群聊")}</button>
                 `
             }
           </div>
@@ -10080,8 +10280,70 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
+  document.querySelector("#group-action-duplicate-btn")?.addEventListener("click", async () => {
+    if (modal.kind !== "group-actions" || modal.busy) return;
+    const targetGroup = modal.group;
+    modal.busy = true;
+    render();
+    try {
+      await duplicateGroupChat(targetGroup);
+    } finally {
+      await setModal({ kind: "none" });
+    }
+  });
+
+  document.querySelector("#group-action-delete-btn")?.addEventListener("click", async () => {
+    if (modal.kind !== "group-actions" || modal.busy) return;
+    await setModal({ kind: "delete-group", group: modal.group });
+  });
+
   document.querySelectorAll<HTMLElement>("[data-select-group-id]").forEach((row) => {
+    let lpTimer: number | null = null;
+    let lpStartX = 0;
+    let lpStartY = 0;
+    const clearLp = () => {
+      if (lpTimer !== null) {
+        window.clearTimeout(lpTimer);
+        lpTimer = null;
+      }
+    };
+    const triggerGroupActions = () => {
+      clearLp();
+      if (modal.kind !== "none") return;
+      const gid = row.dataset.selectGroupId;
+      const g = state.groupChats.find((x) => x.id === gid);
+      if (!g) return;
+      suppressNextGroupClickUntil = Date.now() + 450;
+      void setModal({ kind: "group-actions", group: g });
+    };
+
+    row.addEventListener("pointerdown", (ev) => {
+      if (modal.kind !== "none") return;
+      if (ev.pointerType === "mouse" && ev.button !== 0) return;
+      const target = ev.target as HTMLElement | null;
+      if (target?.closest("button")) return;
+      lpStartX = ev.clientX;
+      lpStartY = ev.clientY;
+      clearLp();
+      lpTimer = window.setTimeout(triggerGroupActions, 500);
+    });
+    row.addEventListener("pointermove", (ev) => {
+      if (lpTimer === null) return;
+      if (Math.hypot(ev.clientX - lpStartX, ev.clientY - lpStartY) > 10) {
+        clearLp();
+      }
+    });
+    row.addEventListener("pointerup", clearLp);
+    row.addEventListener("pointercancel", clearLp);
+    row.addEventListener("contextmenu", (ev) => {
+      const target = ev.target as HTMLElement | null;
+      if (target?.closest("button")) return;
+      ev.preventDefault();
+      triggerGroupActions();
+    });
+
     row.addEventListener("click", async () => {
+      if (Date.now() < suppressNextGroupClickUntil) return;
       if (modal.kind !== "none") return;
       const gid = row.dataset.selectGroupId;
       if (!gid) return;
@@ -10164,6 +10426,26 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       : undefined;
     if (activeGroup) {
       await openEditGroupModal(activeGroup);
+    }
+  });
+
+  document.querySelector("#group-duplicate-btn")?.addEventListener("click", async () => {
+    const activeGroup = state.activeGroupId
+      ? state.groupChats.find((g) => g.id === state.activeGroupId)
+      : undefined;
+    if (activeGroup) {
+      mobileGroupToolsOpen = false;
+      await duplicateGroupChat(activeGroup);
+    }
+  });
+
+  document.querySelector("#group-delete-btn")?.addEventListener("click", async () => {
+    const activeGroup = state.activeGroupId
+      ? state.groupChats.find((g) => g.id === state.activeGroupId)
+      : undefined;
+    if (activeGroup) {
+      mobileGroupToolsOpen = false;
+      await setModal({ kind: "delete-group", group: activeGroup });
     }
   });
 
@@ -11845,6 +12127,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           .map((a) => ({ providerId: a.providerId, uuid: a.uuid }))
       : [];
     const relayCfg = state.settings.relayProxy;
+    const initialLogs = await invoke<ProxyErrorLogEntry[]>("get_proxy_error_logs").catch(() => []);
     await setModal({
       kind: "proxy-pool",
       poolId: firstPool ? firstPool.id : null,
@@ -11862,6 +12145,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       relayNodeIdDraft: relayCfg?.nodeId ?? "",
       relayManualUrlDraft: relayCfg?.manualUrl ?? "",
       relayBypassTunDraft: relayCfg?.bypassTun ?? true,
+      kuncungOpen: false,
+      kuncungData: null,
+      errorLogsOpen: false,
+      errorLogs: initialLogs,
     });
   };
 
@@ -12254,7 +12541,14 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           }
         }
       } catch (err) {
+        void invoke("log_proxy_error", {
+          stage: targetTab === "sub" ? "proxy_pool_test_sub" : "proxy_pool_test_manual",
+          message: String(err),
+          detail: null,
+        }).catch(() => {});
+        const logs = await invoke<ProxyErrorLogEntry[]>("get_proxy_error_logs").catch(() => []);
         if (modal === cur) {
+          cur.errorLogs = logs;
           if (targetTab === "sub") {
             cur.subError = String(err);
           } else {
@@ -12266,6 +12560,181 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           cur.testing = false;
           render();
         }
+      }
+    });
+
+    const syncKuncungPreset = async () => {
+      const cur = modal;
+      if (cur.kind !== "proxy-pool" || cur.kuncungLoading) return;
+      cur.kuncungOpen = true;
+      cur.kuncungLoading = true;
+      cur.kuncungError = undefined;
+      render();
+      try {
+        const data = await invoke<KuncungPresetData>("fetch_kuncung_preset");
+        if (modal === cur) {
+          cur.kuncungData = data;
+          cur.kuncungMode = cur.kuncungMode || data.modes[0] || "normal";
+          cur.kuncungProtocol = cur.kuncungProtocol || data.protocols[0] || "vless";
+          if (!cur.kuncungBug || !data.bugs.includes(cur.kuncungBug)) {
+            cur.kuncungBug = data.bugs[0] || "";
+          }
+          if (!cur.kuncungWorker || !data.workers.includes(cur.kuncungWorker)) {
+            cur.kuncungWorker = data.workers[0] || "";
+          }
+          if (!cur.kuncungPath && data.ipEntries.length > 0) {
+            const first = data.ipEntries[0];
+            cur.kuncungPath = `/${first.ip}:${first.port}`;
+          }
+        }
+      } catch (err) {
+        if (modal === cur) {
+          cur.kuncungError = String(err);
+          cur.errorLogs = await invoke<ProxyErrorLogEntry[]>("get_proxy_error_logs").catch(
+            () => cur.errorLogs ?? []
+          );
+        }
+      } finally {
+        if (modal === cur) {
+          cur.kuncungLoading = false;
+          render();
+        }
+      }
+    };
+
+    document.querySelector("#kuncung-toggle-btn")?.addEventListener("click", () => {
+      if (modal.kind !== "proxy-pool") return;
+      modal.kuncungOpen = !modal.kuncungOpen;
+      if (modal.kuncungOpen && !modal.kuncungData && !modal.kuncungLoading) {
+        void syncKuncungPreset();
+        return;
+      }
+      render();
+    });
+
+    document.querySelector("#kuncung-sync-btn")?.addEventListener("click", () => {
+      void syncKuncungPreset();
+    });
+
+    document.querySelector<HTMLSelectElement>("#kuncung-mode-select")?.addEventListener("change", (ev) => {
+      if (modal.kind !== "proxy-pool") return;
+      modal.kuncungMode = (ev.currentTarget as HTMLSelectElement).value;
+    });
+    document.querySelector<HTMLSelectElement>("#kuncung-protocol-select")?.addEventListener("change", (ev) => {
+      if (modal.kind !== "proxy-pool") return;
+      modal.kuncungProtocol = (ev.currentTarget as HTMLSelectElement).value;
+    });
+    document.querySelector<HTMLSelectElement>("#kuncung-bug-select")?.addEventListener("change", (ev) => {
+      if (modal.kind !== "proxy-pool") return;
+      modal.kuncungBug = (ev.currentTarget as HTMLSelectElement).value;
+    });
+    document.querySelector<HTMLSelectElement>("#kuncung-worker-select")?.addEventListener("change", (ev) => {
+      if (modal.kind !== "proxy-pool") return;
+      modal.kuncungWorker = (ev.currentTarget as HTMLSelectElement).value;
+    });
+    document.querySelector<HTMLInputElement>("#kuncung-path-input")?.addEventListener("input", (ev) => {
+      if (modal.kind !== "proxy-pool") return;
+      modal.kuncungPath = (ev.currentTarget as HTMLInputElement).value;
+    });
+
+    document.querySelector("#kuncung-random-ip-btn")?.addEventListener("click", () => {
+      if (modal.kind !== "proxy-pool" || !modal.kuncungData?.ipEntries.length) return;
+      const entries = modal.kuncungData.ipEntries;
+      const pick = entries[Math.floor(Math.random() * entries.length)];
+      modal.kuncungPath = `/${pick.ip}:${pick.port}`;
+      render();
+    });
+
+    document.querySelector("#kuncung-generate-btn")?.addEventListener("click", async () => {
+      const cur = modal;
+      if (cur.kind !== "proxy-pool" || cur.kuncungGenerating) return;
+      cur.kuncungGenerating = true;
+      cur.kuncungError = undefined;
+      render();
+      try {
+        const uri = await invoke<string>("generate_kuncung_proxy", {
+          domain: cur.kuncungBug ?? "",
+          host: cur.kuncungWorker ?? "",
+          path: cur.kuncungPath ?? "",
+          protocol: cur.kuncungProtocol ?? "vless",
+          mode: cur.kuncungMode ?? "normal",
+        });
+        if (modal === cur) {
+          cur.kuncungOutput = uri;
+        }
+      } catch (err) {
+        if (modal === cur) {
+          cur.kuncungError = String(err);
+          cur.errorLogs = await invoke<ProxyErrorLogEntry[]>("get_proxy_error_logs").catch(
+            () => cur.errorLogs ?? []
+          );
+        }
+      } finally {
+        if (modal === cur) {
+          cur.kuncungGenerating = false;
+          render();
+        }
+      }
+    });
+
+    document.querySelector("#kuncung-copy-uri-btn")?.addEventListener("click", (ev) => {
+      if (modal.kind !== "proxy-pool" || !modal.kuncungOutput) return;
+      void copyTextWithFlash(
+        modal.kuncungOutput,
+        ev.currentTarget as HTMLButtonElement,
+        t("Tersalin")
+      );
+    });
+
+    document.querySelector("#kuncung-use-sub-btn")?.addEventListener("click", () => {
+      if (modal.kind !== "proxy-pool" || !modal.kuncungOutput) return;
+      modal.sourceTab = "sub";
+      modal.subUrlDraft = modal.kuncungOutput;
+      render();
+    });
+
+    document.querySelector("#proxy-error-log-toggle-btn")?.addEventListener("click", () => {
+      if (modal.kind !== "proxy-pool") return;
+      modal.errorLogsOpen = !modal.errorLogsOpen;
+      render();
+    });
+
+    document.querySelector("#proxy-error-log-refresh-btn")?.addEventListener("click", async () => {
+      const cur = modal;
+      if (cur.kind !== "proxy-pool" || cur.errorLogsLoading) return;
+      cur.errorLogsLoading = true;
+      render();
+      try {
+        const logs = await invoke<ProxyErrorLogEntry[]>("get_proxy_error_logs");
+        if (modal === cur) {
+          cur.errorLogs = logs;
+        }
+      } finally {
+        if (modal === cur) {
+          cur.errorLogsLoading = false;
+          render();
+        }
+      }
+    });
+
+    document.querySelector("#proxy-error-log-copy-btn")?.addEventListener("click", (ev) => {
+      if (modal.kind !== "proxy-pool" || !modal.errorLogs?.length) return;
+      const text = modal.errorLogs
+        .map(
+          (e) =>
+            `[${new Date(e.timestampMs).toISOString()}] [${e.stage}] ${e.message}${e.detail ? ` | ${e.detail}` : ""}`
+        )
+        .join("\n");
+      void copyTextWithFlash(text, ev.currentTarget as HTMLButtonElement, t("Tersalin"));
+    });
+
+    document.querySelector("#proxy-error-log-clear-btn")?.addEventListener("click", async () => {
+      const cur = modal;
+      if (cur.kind !== "proxy-pool") return;
+      await invoke("clear_proxy_error_logs").catch(() => {});
+      if (modal === cur) {
+        cur.errorLogs = [];
+        render();
       }
     });
 

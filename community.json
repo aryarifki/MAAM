@@ -1,11 +1,11 @@
 {
   "title": "Komunitas Muse Account Manager",
-  "subtitle": "Laporan bug · Permintaan platform AI baru · Diskusi multi-akun",
+  "subtitle": "Channel Telegram resmi & GitHub Discussions repositori sumber",
   "qrUrl": "",
   "wechatQrUrl": "",
   "wechatId": "",
-  "telegramUrl": "",
-  "groupTip": "Kunjungi GitHub Discussions aryarifki/MAAM untuk diskusi, laporan bug, dan pembaruan rilis.",
-  "githubUrl": "https://github.com/aryarifki/MAAM/discussions",
-  "updatedAt": "2026-12-03"
+  "telegramUrl": "https://t.me/aveniumchat",
+  "groupTip": "Bergabung dengan Channel Telegram Avenium atau buka GitHub Discussions repositori sumber untuk diskusi dan masukan.",
+  "githubUrl": "https://github.com/ldjx7/multi-agent-account-manager/discussions",
+  "updatedAt": "2026-12-07"
 }

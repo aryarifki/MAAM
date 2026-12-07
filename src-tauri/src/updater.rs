@@ -1009,8 +1009,8 @@ pub async fn open_external_url(app: &AppHandle, raw_url: &str) -> Result<(), Str
 const COMMUNITY_QR_JSON_URL: &str =
   "https://raw.githubusercontent.com/aryarifki/MAAM/main/community.json";
 const COMMUNITY_DISCUSSIONS_URL: &str =
-  "https://github.com/aryarifki/MAAM/discussions";
-const COMMUNITY_TELEGRAM_URL: &str = "";
+  "https://github.com/ldjx7/multi-agent-account-manager/discussions";
+const COMMUNITY_TELEGRAM_URL: &str = "https://t.me/aveniumchat";
 const MAX_QR_IMAGE_BYTES: usize = 2 * 1024 * 1024;
 static COMMUNITY_QR_CACHE: tokio::sync::OnceCell<
   tokio::sync::Mutex<Option<(std::time::Instant, CommunityQrInfo)>>,
@@ -1048,12 +1048,12 @@ struct RemoteCommunityConfig {
 fn fallback_community_qr() -> CommunityQrInfo {
   CommunityQrInfo {
     title: "Komunitas Muse Account Manager".to_string(),
-    subtitle: "Laporan bug · Permintaan platform AI baru · Diskusi multi-akun".to_string(),
+    subtitle: "Channel Telegram resmi & GitHub Discussions repositori sumber".to_string(),
     qr_data_url: None,
     wechat_qr_data_url: None,
     wechat_id: String::new(),
     telegram_url: COMMUNITY_TELEGRAM_URL.to_string(),
-    group_tip: "Kunjungi GitHub Discussions aryarifki/MAAM untuk diskusi, laporan bug, dan pembaruan rilis.".to_string(),
+    group_tip: "Bergabung dengan Channel Telegram Avenium atau buka GitHub Discussions repositori sumber untuk diskusi dan masukan.".to_string(),
     github_url: COMMUNITY_DISCUSSIONS_URL.to_string(),
     updated_at: None,
     source: "fallback".to_string(),

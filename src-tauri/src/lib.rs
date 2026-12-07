@@ -8,6 +8,7 @@ mod protocol_muse;
 mod protocol_xiaodou;
 mod providers;
 mod proxy_bridge;
+mod proxy_preset;
 mod session_manager;
 mod singbox_sidecar;
 mod site_adapters;
@@ -1761,6 +1762,37 @@ async fn get_community_qr(force: Option<bool>) -> Result<updater::CommunityQrInf
 }
 
 #[tauri::command]
+async fn fetch_kuncung_preset() -> Result<proxy_preset::KuncungPresetData, String> {
+  proxy_preset::fetch_kuncung_preset().await
+}
+
+#[tauri::command]
+async fn generate_kuncung_proxy(
+  domain: String,
+  host: String,
+  path: String,
+  protocol: String,
+  mode: String,
+) -> Result<String, String> {
+  proxy_preset::generate_kuncung_proxy(&domain, &host, &path, &protocol, &mode).await
+}
+
+#[tauri::command]
+fn get_proxy_error_logs() -> Vec<proxy_preset::ProxyErrorLogEntry> {
+  proxy_preset::get_proxy_error_logs()
+}
+
+#[tauri::command]
+fn clear_proxy_error_logs() {
+  proxy_preset::clear_proxy_error_logs();
+}
+
+#[tauri::command]
+fn log_proxy_error(stage: String, message: String, detail: Option<String>) {
+  proxy_preset::record_proxy_error(&stage, message, detail);
+}
+
+#[tauri::command]
 async fn window_control(
   app: AppHandle,
   webview: tauri::Webview,
@@ -2157,6 +2189,11 @@ pub fn run() {
       check_for_updates,
       download_and_install_update,
       get_community_qr,
+      fetch_kuncung_preset,
+      generate_kuncung_proxy,
+      get_proxy_error_logs,
+      clear_proxy_error_logs,
+      log_proxy_error,
       window_control,
       open_external_url,
       export_sync_bundle,
