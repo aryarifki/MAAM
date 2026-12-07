@@ -38,6 +38,7 @@ pub struct KuncungPresetData {
   pub modes: Vec<String>,
   pub ip_entries: Vec<KuncungIpEntry>,
   pub total_ips: usize,
+  pub donation_qr_url: Option<String>,
   pub fetched_at_ms: u64,
 }
 
@@ -164,6 +165,26 @@ fn extract_ip_list_url(html: &str) -> String {
   DEFAULT_IP_LIST_URL.to_string()
 }
 
+fn extract_donation_qr_url(html: &str) -> Option<String> {
+  let block_pos = html
+    .find("class=\"qr-donation\"")
+    .or_else(|| html.find("class='qr-donation'"))
+    .or_else(|| html.find("alt=\"QRIS Donasi\""))?;
+  let window_start = block_pos.saturating_sub(120);
+  let window_end = (block_pos + 500).min(html.len());
+  let slice = &html[window_start..window_end];
+  let img_pos = slice.find("<img")?;
+  let img_slice = &slice[img_pos..];
+  let img_end = img_slice.find('>')?;
+  let src = extract_attr_value(&img_slice[..img_end], "src")?;
+  let trimmed = src.trim();
+  if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+    Some(trimmed.to_string())
+  } else {
+    None
+  }
+}
+
 fn extract_output_div(html: &str) -> Option<String> {
   let marker_dq = "class=\"output\"";
   let marker_sq = "class='output'";
@@ -238,6 +259,7 @@ pub async fn fetch_kuncung_preset() -> Result<KuncungPresetData, String> {
   }
 
   let ip_list_url = extract_ip_list_url(&html);
+  let donation_qr_url = extract_donation_qr_url(&html);
   let mut ip_entries = Vec::new();
   let mut total_ips = 0usize;
 
@@ -296,6 +318,7 @@ pub async fn fetch_kuncung_preset() -> Result<KuncungPresetData, String> {
     modes,
     ip_entries,
     total_ips,
+    donation_qr_url,
     fetched_at_ms: now_ms(),
   })
 }

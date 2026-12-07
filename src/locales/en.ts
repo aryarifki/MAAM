@@ -1094,4 +1094,8 @@ export const english = {
   "Lihat": "View",
   "Belum ada error proxy yang tercatat.": "No proxy errors recorded yet.",
   "Tersalin": "Copied",
+  "Dukung Penyedia Proxy (QRIS Donasi)": "Support Proxy Provider (QRIS Donation)",
+  "Scan QRIS berikut untuk mendukung penyedia MR44J Rotate Proxy (kuncung.pages.dev).": "Scan the QRIS below to support the MR44J Rotate Proxy provider (kuncung.pages.dev).",
+  "QRIS Donasi": "QRIS Donation",
+  "Buka Gambar QRIS": "Open QRIS Image",
 } as const;

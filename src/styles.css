@@ -10635,3 +10635,38 @@ body.wx-col-resizing * {
   font-weight: 600;
   margin-bottom: 2px;
 }
+
+.kuncung-donation-card {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--md-sys-color-surface-container);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+}
+
+.kuncung-donation-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.kuncung-donation-qr {
+  background: #FFFFFF;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  max-width: 190px;
+  width: 100%;
+}
+
+.kuncung-donation-qr img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 6px;
+}

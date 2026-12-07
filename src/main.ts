@@ -198,6 +198,7 @@ type KuncungPresetData = {
   modes: string[];
   ipEntries: KuncungIpEntry[];
   totalIps: number;
+  donationQrUrl?: string | null;
   fetchedAtMs: number;
 };
 
@@ -6029,6 +6030,20 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                                 <div style="display:flex;gap:8px;flex-wrap:wrap;">
                                   <button id="kuncung-copy-uri-btn" class="btn mini-test-btn" type="button">${tHtml("Salin URI")}</button>
                                   ${isDesktop ? `<button id="kuncung-use-sub-btn" class="btn primary mini-test-btn" type="button">${tHtml("Pakai di Subscription")}</button>` : ""}
+                                </div>
+                              `
+                              : ""
+                          }
+                          ${
+                            ppModal.kuncungData.donationQrUrl
+                              ? `
+                                <div class="kuncung-donation-card">
+                                  <div class="kuncung-donation-title">${tHtml("Dukung Penyedia Proxy (QRIS Donasi)")}</div>
+                                  <div class="modal-hint" style="margin:0;">${tHtml("Scan QRIS berikut untuk mendukung penyedia MR44J Rotate Proxy (kuncung.pages.dev).")}</div>
+                                  <div class="kuncung-donation-qr">
+                                    <img src="${escapeHtml(ppModal.kuncungData.donationQrUrl)}" alt="${tHtml("QRIS Donasi")}" />
+                                  </div>
+                                  <button id="kuncung-open-qris-btn" class="btn mini-test-btn" data-qris-url="${escapeHtml(ppModal.kuncungData.donationQrUrl)}" type="button">${tHtml("Buka Gambar QRIS")}</button>
                                 </div>
                               `
                               : ""
@@ -12691,6 +12706,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       modal.sourceTab = "sub";
       modal.subUrlDraft = modal.kuncungOutput;
       render();
+    });
+
+    document.querySelector("#kuncung-open-qris-btn")?.addEventListener("click", async (ev) => {
+      const url = (ev.currentTarget as HTMLButtonElement).dataset.qrisUrl;
+      if (!url) return;
+      await invoke("open_external_url", { url }).catch(() => {});
     });
 
     document.querySelector("#proxy-error-log-toggle-btn")?.addEventListener("click", () => {

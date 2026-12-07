@@ -1094,4 +1094,8 @@ export const indonesian = {
   "Lihat": "Lihat",
   "Belum ada error proxy yang tercatat.": "Belum ada error proxy yang tercatat.",
   "Tersalin": "Tersalin",
+  "Dukung Penyedia Proxy (QRIS Donasi)": "Dukung Penyedia Proxy (QRIS Donasi)",
+  "Scan QRIS berikut untuk mendukung penyedia MR44J Rotate Proxy (kuncung.pages.dev).": "Scan QRIS berikut untuk mendukung penyedia MR44J Rotate Proxy (kuncung.pages.dev).",
+  "QRIS Donasi": "QRIS Donasi",
+  "Buka Gambar QRIS": "Buka Gambar QRIS",
 } as const;
