@@ -288,6 +288,13 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
 
     override fun load(webView: android.webkit.WebView) {
         super.load(webView)
+        try {
+            val nativeDir = activity.applicationInfo.nativeLibraryDir
+            if (!nativeDir.isNullOrBlank()) {
+                android.system.Os.setenv("MAAM_ANDROID_NATIVE_LIB_DIR", nativeDir, true)
+            }
+        } catch (_: Throwable) {
+        }
         val componentActivity = activity as? androidx.activity.ComponentActivity ?: return
         activity.runOnUiThread {
             componentActivity.onBackPressedDispatcher.addCallback(

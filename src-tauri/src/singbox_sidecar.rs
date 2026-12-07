@@ -965,7 +965,7 @@ pub async fn fetch_subscription_nodes(source: &str) -> Result<Vec<SubscriptionNo
   parse_subscription_content(trimmed)
 }
 
-#[cfg(any(desktop, test))]
+#[cfg(any(desktop, target_os = "android", test))]
 fn is_virtual_tun_iface(name: &str) -> bool {
   let low = name.trim().to_ascii_lowercase();
   if low.is_empty() {
@@ -1074,7 +1074,7 @@ pub fn parse_windows_bypass_interface(json_output: &str) -> Option<String> {
   None
 }
 
-#[cfg(any(desktop, test))]
+#[cfg(any(desktop, target_os = "android", test))]
 fn build_bypass_dns_block() -> Value {
   json!({
     "servers": [
@@ -1086,8 +1086,20 @@ fn build_bypass_dns_block() -> Value {
   })
 }
 
+#[cfg(target_os = "android")]
+fn build_android_dns_block() -> Value {
+  json!({
+    "servers": [
+      { "tag": "cf_dns", "address": "1.1.1.1", "detour": "direct" },
+      { "tag": "google_dns", "address": "8.8.8.8", "detour": "direct" }
+    ],
+    "final": "cf_dns",
+    "strategy": "ipv4_only"
+  })
+}
+
 #[derive(Debug, Clone)]
-#[cfg_attr(not(desktop), allow(dead_code))]
+#[cfg_attr(not(any(desktop, target_os = "android")), allow(dead_code))]
 pub struct RelayOutboundSpec {
   pub outbound: Value,
   pub bypass_tun: bool,
@@ -1095,7 +1107,7 @@ pub struct RelayOutboundSpec {
 }
 
 #[derive(Debug, Clone)]
-#[cfg_attr(not(desktop), allow(dead_code))]
+#[cfg_attr(not(any(desktop, target_os = "android")), allow(dead_code))]
 pub struct ChainedAccountSpec {
   pub account_uuid: String,
   pub landing_url: String,
@@ -1223,7 +1235,7 @@ pub fn resolve_relay_outbound(
   })
 }
 
-#[cfg(any(desktop, test))]
+#[cfg(any(desktop, target_os = "android", test))]
 #[allow(dead_code)]
 pub fn build_singbox_config(
   entries: &[(u16, &SubscriptionNode, bool)],
@@ -1232,7 +1244,7 @@ pub fn build_singbox_config(
   build_singbox_config_full(entries, None, None, &[], bypass_iface)
 }
 
-#[cfg(any(desktop, test))]
+#[cfg(any(desktop, target_os = "android", test))]
 pub fn build_singbox_config_full(
   entries: &[(u16, &SubscriptionNode, bool)],
   relay: Option<&RelayOutboundSpec>,
@@ -1346,11 +1358,16 @@ pub fn build_singbox_config_full(
     if let Some(obj) = root.as_object_mut() {
       obj.insert("dns".to_string(), build_bypass_dns_block());
     }
+  } else {
+    #[cfg(target_os = "android")]
+    if let Some(obj) = root.as_object_mut() {
+      obj.insert("dns".to_string(), build_android_dns_block());
+    }
   }
   root
 }
 
-#[cfg(any(desktop, test))]
+#[cfg(any(desktop, target_os = "android", test))]
 pub fn build_singbox_test_config(
   nodes: &[&SubscriptionNode],
   clash_api_port: u16,
@@ -1406,6 +1423,11 @@ pub fn build_singbox_test_config(
     if let Some(obj) = root.as_object_mut() {
       obj.insert("dns".to_string(), build_bypass_dns_block());
     }
+  } else {
+    #[cfg(target_os = "android")]
+    if let Some(obj) = root.as_object_mut() {
+      obj.insert("dns".to_string(), build_android_dns_block());
+    }
   }
   root
 }
@@ -1426,7 +1448,7 @@ pub struct PoolLocalNode {
   pub url: Url,
 }
 
-#[cfg(desktop)]
+#[cfg(any(desktop, target_os = "android"))]
 mod desktop_runtime {
   use super::*;
   use std::collections::HashMap;
@@ -1448,6 +1470,34 @@ mod desktop_runtime {
   static RELAY_LOCAL_URL: OnceLock<std::sync::RwLock<Option<Url>>> = OnceLock::new();
 
   pub fn resolve_singbox_binary() -> Result<PathBuf, String> {
+    #[cfg(target_os = "android")]
+    {
+      if let Some(lib_dir) = std::env::var_os("MAAM_ANDROID_NATIVE_LIB_DIR") {
+        let cand = PathBuf::from(lib_dir).join("libsingbox.so");
+        if cand.is_file() {
+          return Ok(cand);
+        }
+      }
+      if let Ok(maps) = std::fs::read_to_string("/proc/self/maps") {
+        for line in maps.lines() {
+          if let Some(pos) = line.find('/') {
+            let path_str = line[pos..].trim();
+            if path_str.ends_with("libmulti_agent_account_manager_lib.so") {
+              if let Some(parent) = std::path::Path::new(path_str).parent() {
+                let cand = parent.join("libsingbox.so");
+                if cand.is_file() {
+                  return Ok(cand);
+                }
+              }
+            }
+          }
+        }
+      }
+      let msg = "Binary sing-box ARM64 (libsingbox.so) tidak ditemukan di APK Android".to_string();
+      crate::proxy_preset::record_proxy_error("singbox_binary", &msg, None);
+      return Err(msg);
+    }
+
     #[cfg(windows)]
     let exe_name = "sing-box.exe";
     #[cfg(not(windows))]
@@ -1536,7 +1586,11 @@ mod desktop_runtime {
     }
     cmd
       .spawn()
-      .map_err(|e| format!("启动 sing-box 内核失败: {e}"))
+      .map_err(|e| {
+        let msg = format!("启动 sing-box 内核失败: {e}");
+        crate::proxy_preset::record_proxy_error("singbox_spawn", &msg, None);
+        msg
+      })
   }
 
   async fn wait_port_ready(port: u16, child: &mut Child) -> Result<(), String> {
@@ -1549,18 +1603,22 @@ mod desktop_runtime {
           let _ = err.read_to_string(&mut stderr_msg);
         }
         let detail = stderr_msg.trim();
-        return Err(if detail.is_empty() {
+        let msg = if detail.is_empty() {
           format!("sing-box 启动后异常退出 ({status})")
         } else {
           format!("sing-box 启动失败: {}", detail.chars().take(240).collect::<String>())
-        });
+        };
+        crate::proxy_preset::record_proxy_error("singbox_runtime", &msg, None);
+        return Err(msg);
       }
       if tokio::net::TcpStream::connect(&addr).await.is_ok() {
         return Ok(());
       }
       tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    Err("等待 sing-box 本地端口就绪超时".to_string())
+    let msg = "等待 sing-box 本地端口就绪超时".to_string();
+    crate::proxy_preset::record_proxy_error("singbox_timeout", &msg, Some(addr));
+    Err(msg)
   }
 
   pub fn shutdown_all() {
@@ -2062,35 +2120,35 @@ mod desktop_runtime {
   }
 }
 
-#[cfg(desktop)]
+#[cfg(any(desktop, target_os = "android"))]
 #[allow(unused_imports)]
 pub use desktop_runtime::{
   get_chained_account_proxy, get_pool_local_nodes, get_pool_local_proxies, get_relay_local_proxy,
   probe_chained_proxy_temp, shutdown_all, sync_pools, sync_runtime, test_subscription_nodes_temp,
 };
 
-#[cfg(not(desktop))]
+#[cfg(not(any(desktop, target_os = "android")))]
 pub fn get_pool_local_nodes(_pool_id: &str) -> Vec<PoolLocalNode> {
   Vec::new()
 }
 
-#[cfg(not(desktop))]
+#[cfg(not(any(desktop, target_os = "android")))]
 pub fn get_pool_local_proxies(_pool_id: &str) -> Vec<Url> {
   Vec::new()
 }
 
-#[cfg(not(desktop))]
+#[cfg(not(any(desktop, target_os = "android")))]
 pub fn get_chained_account_proxy(_account_uuid: &str) -> Option<Url> {
   None
 }
 
-#[cfg(not(desktop))]
+#[cfg(not(any(desktop, target_os = "android")))]
 #[allow(dead_code)]
 pub fn get_relay_local_proxy() -> Option<Url> {
   None
 }
 
-#[cfg(not(desktop))]
+#[cfg(not(any(desktop, target_os = "android")))]
 pub async fn probe_chained_proxy_temp(
   _app: &tauri::AppHandle,
   _relay_spec: &RelayOutboundSpec,
@@ -2100,7 +2158,7 @@ pub async fn probe_chained_proxy_temp(
   Err("当前平台不支持内置 sing-box 二级链式代理测试".to_string())
 }
 
-#[cfg(not(desktop))]
+#[cfg(not(any(desktop, target_os = "android")))]
 pub fn shutdown_all() {}
 
 #[cfg(all(test, desktop))]

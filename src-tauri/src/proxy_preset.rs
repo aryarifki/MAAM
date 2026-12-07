@@ -1,5 +1,5 @@
 use serde::Serialize;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -29,6 +29,13 @@ pub struct KuncungIpEntry {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct KuncungCountryCount {
+  pub code: String,
+  pub count: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct KuncungPresetData {
   pub source_url: String,
   pub ip_list_url: String,
@@ -37,6 +44,7 @@ pub struct KuncungPresetData {
   pub protocols: Vec<String>,
   pub modes: Vec<String>,
   pub ip_entries: Vec<KuncungIpEntry>,
+  pub countries: Vec<KuncungCountryCount>,
   pub total_ips: usize,
   pub donation_qr_url: Option<String>,
   pub fetched_at_ms: u64,
@@ -261,6 +269,8 @@ pub async fn fetch_kuncung_preset() -> Result<KuncungPresetData, String> {
   let ip_list_url = extract_ip_list_url(&html);
   let donation_qr_url = extract_donation_qr_url(&html);
   let mut ip_entries = Vec::new();
+  let mut country_counts: HashMap<String, usize> = HashMap::new();
+  let mut sampled_counts: HashMap<String, usize> = HashMap::new();
   let mut total_ips = 0usize;
 
   match client.get(&ip_list_url).send().await {
@@ -274,11 +284,24 @@ pub async fn fetch_kuncung_preset() -> Result<KuncungPresetData, String> {
           let parts: Vec<&str> = trimmed.split(',').collect();
           if parts.len() >= 2 {
             total_ips += 1;
-            if ip_entries.len() < 300 {
+            let cc = parts
+              .get(2)
+              .map(|s| s.trim().to_ascii_uppercase())
+              .unwrap_or_default();
+            if !cc.is_empty() {
+              *country_counts.entry(cc.clone()).or_insert(0) += 1;
+            }
+            let cap = match cc.as_str() {
+              "SG" | "US" => 100,
+              _ => 35,
+            };
+            let cur_sampled = sampled_counts.get(&cc).copied().unwrap_or(0);
+            if cur_sampled < cap && ip_entries.len() < 1500 {
+              sampled_counts.insert(cc.clone(), cur_sampled + 1);
               ip_entries.push(KuncungIpEntry {
                 ip: parts[0].trim().to_string(),
                 port: parts[1].trim().to_string(),
-                country: parts.get(2).map(|s| s.trim()).unwrap_or("").to_string(),
+                country: cc,
                 isp: parts.get(3).map(|s| s.trim()).unwrap_or("").to_string(),
               });
             }
@@ -309,6 +332,16 @@ pub async fn fetch_kuncung_preset() -> Result<KuncungPresetData, String> {
     }
   }
 
+  let mut countries: Vec<KuncungCountryCount> = country_counts
+    .into_iter()
+    .map(|(code, count)| KuncungCountryCount { code, count })
+    .collect();
+  countries.sort_by(|a, b| {
+    let a_rank = if a.code == "SG" { 2 } else if a.code == "US" { 1 } else { 0 };
+    let b_rank = if b.code == "SG" { 2 } else if b.code == "US" { 1 } else { 0 };
+    b_rank.cmp(&a_rank).then_with(|| b.count.cmp(&a.count))
+  });
+
   Ok(KuncungPresetData {
     source_url: KUNCUNG_BASE_URL.to_string(),
     ip_list_url,
@@ -317,6 +350,7 @@ pub async fn fetch_kuncung_preset() -> Result<KuncungPresetData, String> {
     protocols,
     modes,
     ip_entries,
+    countries,
     total_ips,
     donation_qr_url,
     fetched_at_ms: now_ms(),

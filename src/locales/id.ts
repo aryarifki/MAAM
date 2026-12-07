@@ -1098,4 +1098,10 @@ export const indonesian = {
   "Scan QRIS berikut untuk mendukung penyedia MR44J Rotate Proxy (kuncung.pages.dev).": "Scan QRIS berikut untuk mendukung penyedia MR44J Rotate Proxy (kuncung.pages.dev).",
   "QRIS Donasi": "QRIS Donasi",
   "Buka Gambar QRIS": "Buka Gambar QRIS",
+  "Preset default SG & US untuk bypass region Muse/AI, atau pilih negara mana saja secara realtime. Android menjalankan VLESS/Trojan langsung secara native di dalam aplikasi.": "Preset default SG & US untuk bypass region Muse/AI, atau pilih negara mana saja secara realtime. Android menjalankan VLESS/Trojan langsung secara native di dalam aplikasi.",
+  "Preset SG (Singapore)": "Preset SG (Singapore)",
+  "Preset US (Amerika)": "Preset US (Amerika)",
+  "Semua Negara ({0})": "Semua Negara ({0})",
+  "Negara / Server ({0})": "Negara / Server ({0})",
+  "Pakai di Proxy Pool": "Pakai di Proxy Pool",
 } as const;

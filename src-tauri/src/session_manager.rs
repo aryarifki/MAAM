@@ -5629,7 +5629,7 @@ impl SessionManager {
   }
 
   async fn sync_singbox_runtime(&self, app: &AppHandle) -> Result<(), String> {
-    #[cfg(desktop)]
+    #[cfg(any(desktop, target_os = "android"))]
     {
       let (pools, relay_proxy, accounts) = {
         let locked = self.inner.lock().await;
@@ -5652,7 +5652,7 @@ impl SessionManager {
         }
       }
     }
-    #[cfg(not(desktop))]
+    #[cfg(not(any(desktop, target_os = "android")))]
     let _ = app;
     Ok(())
   }
@@ -7226,7 +7226,7 @@ impl SessionManager {
       }
     }
 
-    #[cfg(desktop)]
+    #[cfg(any(desktop, target_os = "android"))]
     if has_active_sub {
       let sub_res =
         crate::singbox_sidecar::test_subscription_nodes_temp(app, &sub_nodes, bypass_tun).await?;
@@ -7249,7 +7249,7 @@ impl SessionManager {
         }
       }
     }
-    #[cfg(not(desktop))]
+    #[cfg(not(any(desktop, target_os = "android")))]
     let (_app, _bypass_tun) = (app, bypass_tun);
 
     Ok(results)

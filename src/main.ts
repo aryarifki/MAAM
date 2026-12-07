@@ -189,6 +189,11 @@ type KuncungIpEntry = {
   isp: string;
 };
 
+type KuncungCountryCount = {
+  code: string;
+  count: number;
+};
+
 type KuncungPresetData = {
   sourceUrl: string;
   ipListUrl: string;
@@ -197,6 +202,7 @@ type KuncungPresetData = {
   protocols: string[];
   modes: string[];
   ipEntries: KuncungIpEntry[];
+  countries: KuncungCountryCount[];
   totalIps: number;
   donationQrUrl?: string | null;
   fetchedAtMs: number;
@@ -250,6 +256,7 @@ type ModalMode =
       kuncungWorker?: string;
       kuncungProtocol?: string;
       kuncungMode?: string;
+      kuncungCountry?: string;
       kuncungPath?: string;
       kuncungOutput?: string;
       errorLogsOpen?: boolean;
@@ -5677,8 +5684,8 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const editing = Boolean(ppModal.poolId);
     const poolAccounts = state.accounts;
     const providerMap = new Map(state.providers.map((p) => [p.id, localizeProviderShortName(p)]));
-    const isDesktop = !isMobilePlatform(platform);
-    const activeTab: "sub" | "manual" = isDesktop ? ppModal.sourceTab : "manual";
+    const supportsSingbox = platform !== "ios";
+    const activeTab: "sub" | "manual" = supportsSingbox ? ppModal.sourceTab : "manual";
     const testTargetProviderId = resolveProxyPoolTestProviderId(
       ppModal.selectedAccounts,
       provider.id,
@@ -5745,7 +5752,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <div class="modal-card proxy-pool-modal">
           <div class="modal-title">${tHtml("路由器代理池（多对多绑定）")}</div>
           ${
-            isDesktop
+            supportsSingbox
               ? `
                 <div class="relay-proxy-card">
                   <div class="relay-proxy-head">
@@ -5818,7 +5825,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               <div class="pool-source-box">
                 <div class="pool-source-header">
                   ${
-                    isDesktop
+                    supportsSingbox
                       ? `
                         <div class="pool-source-tabs" role="tablist">
                           <button class="pool-source-tab ${activeTab === "sub" ? "active" : ""}" data-pool-source-tab="sub" type="button" role="tab" aria-selected="${activeTab === "sub"}" ${busyPool ? "disabled" : ""}>${tHtml("订阅节点")} <span>(${enabledSubCount})</span></button>
@@ -5974,17 +5981,27 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                 ? `
                   <div class="kuncung-preset-body">
                     <div class="modal-hint" style="margin:0;">
-                      ${
-                        isDesktop
-                          ? tHtml("Mengikuti daftar Bug, Worker, Protokol, dan IP:PORT langsung dari kuncung.pages.dev secara otomatis.")
-                          : tHtml("kuncung.pages.dev menghasilkan URI VLESS/Trojan (bukan HTTP/SOCKS5). Salin URI ini ke NekoBox/v2rayNG, lalu arahkan proxy pool aplikasi ke port lokalnya.")
-                      }
+                      ${tHtml("Preset default SG & US untuk bypass region Muse/AI, atau pilih negara mana saja secara realtime. Android menjalankan VLESS/Trojan langsung secara native di dalam aplikasi.")}
                     </div>
                     ${ppModal.kuncungError ? `<div class="update-error-box" role="alert">${escapeHtml(ppModal.kuncungError)}</div>` : ""}
                     ${
                       ppModal.kuncungData
                         ? `
+                          <div class="preset-chips" style="margin:2px 0 4px;">
+                            <button class="preset-chip ${ppModal.kuncungCountry === "SG" ? "active" : ""}" data-kuncung-quick-country="SG" type="button" ${ppModal.kuncungGenerating ? "disabled" : ""}>${tHtml("Preset SG (Singapore)")}</button>
+                            <button class="preset-chip ${ppModal.kuncungCountry === "US" ? "active" : ""}" data-kuncung-quick-country="US" type="button" ${ppModal.kuncungGenerating ? "disabled" : ""}>${tHtml("Preset US (Amerika)")}</button>
+                            <button class="preset-chip ${!ppModal.kuncungCountry ? "active" : ""}" data-kuncung-quick-country="" type="button" ${ppModal.kuncungGenerating ? "disabled" : ""}>${tHtml("Semua Negara ({0})", ppModal.kuncungData.totalIps)}</button>
+                          </div>
                           <div class="kuncung-grid">
+                            <div>
+                              <label class="modal-desc" for="kuncung-country-select">${tHtml("Negara / Server ({0})", ppModal.kuncungData.countries.length)}</label>
+                              <select id="kuncung-country-select" class="modal-input modal-select" ${ppModal.kuncungGenerating ? "disabled" : ""}>
+                                <option value="" ${!ppModal.kuncungCountry ? "selected" : ""}>${tHtml("Semua Negara ({0})", ppModal.kuncungData.totalIps)}</option>
+                                ${ppModal.kuncungData.countries
+                                  .map((c) => `<option value="${escapeHtml(c.code)}" ${ppModal.kuncungCountry === c.code ? "selected" : ""}>${escapeHtml(c.code)} (${c.count})</option>`)
+                                  .join("")}
+                              </select>
+                            </div>
                             <div>
                               <label class="modal-desc" for="kuncung-mode-select">${tHtml("Mode")}</label>
                               <select id="kuncung-mode-select" class="modal-input modal-select" ${ppModal.kuncungGenerating ? "disabled" : ""}>
@@ -6020,7 +6037,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                           </div>
                           <div class="sync-inline-row">
                             <input id="kuncung-path-input" class="modal-input" maxlength="128" placeholder="/1.1.1.1:443" value="${escapeHtml(ppModal.kuncungPath ?? "")}" ${ppModal.kuncungGenerating ? "disabled" : ""} />
-                            <button id="kuncung-random-ip-btn" class="btn mini-test-btn" type="button" ${ppModal.kuncungData.ipEntries.length === 0 || ppModal.kuncungGenerating ? "disabled" : ""}>${tHtml("Acak IP ({0})", ppModal.kuncungData.totalIps)}</button>
+                            <button id="kuncung-random-ip-btn" class="btn mini-test-btn" type="button" ${ppModal.kuncungData.ipEntries.length === 0 || ppModal.kuncungGenerating ? "disabled" : ""}>${tHtml("Acak IP ({0})", ppModal.kuncungCountry ? ppModal.kuncungData.ipEntries.filter((e) => e.country === ppModal.kuncungCountry).length : ppModal.kuncungData.totalIps)}</button>
                             <button id="kuncung-generate-btn" class="btn primary mini-test-btn" type="button" ${ppModal.kuncungGenerating ? "disabled" : ""}>${ppModal.kuncungGenerating ? tHtml("Membuat...") : tHtml("Generate URI")}</button>
                           </div>
                           ${
@@ -6029,7 +6046,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                                 <div class="kuncung-output-box">${escapeHtml(ppModal.kuncungOutput)}</div>
                                 <div style="display:flex;gap:8px;flex-wrap:wrap;">
                                   <button id="kuncung-copy-uri-btn" class="btn mini-test-btn" type="button">${tHtml("Salin URI")}</button>
-                                  ${isDesktop ? `<button id="kuncung-use-sub-btn" class="btn primary mini-test-btn" type="button">${tHtml("Pakai di Subscription")}</button>` : ""}
+                                  ${supportsSingbox ? `<button id="kuncung-use-sub-btn" class="btn primary mini-test-btn" type="button">${tHtml("Pakai di Proxy Pool")}</button>` : ""}
                                 </div>
                               `
                               : ""
@@ -12125,7 +12142,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
 
   const defaultProxyPoolSourceTab = (pool?: ProxyPool): "sub" | "manual" => {
-    if (isMobilePlatform(state.platform)) return "manual";
+    if (state.platform === "ios") return "manual";
     if (!pool) return "sub";
     const hasSub =
       (pool.subscriptionNodes?.length ?? 0) > 0 || Boolean(pool.subscriptionUrl?.trim());
@@ -12492,7 +12509,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     document.querySelector("#pool-test-btn")?.addEventListener("click", async () => {
       const cur = modal;
       if (cur.kind !== "proxy-pool" || cur.testing || cur.subFetching) return;
-      const targetTab: "sub" | "manual" = isMobilePlatform(state.platform) ? "manual" : cur.sourceTab;
+      const targetTab: "sub" | "manual" = state.platform === "ios" ? "manual" : cur.sourceTab;
       if (targetTab === "sub") {
         if (!cur.subNodes.some((n) => n.enabled)) {
           cur.subError = t("请先勾选至少 1 个订阅节点");
@@ -12597,8 +12614,17 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           if (!cur.kuncungWorker || !data.workers.includes(cur.kuncungWorker)) {
             cur.kuncungWorker = data.workers[0] || "";
           }
-          if (!cur.kuncungPath && data.ipEntries.length > 0) {
-            const first = data.ipEntries[0];
+          if (cur.kuncungCountry === undefined) {
+            const hasSg = data.countries.some((c) => c.code === "SG");
+            const hasUs = data.countries.some((c) => c.code === "US");
+            cur.kuncungCountry = hasSg ? "SG" : hasUs ? "US" : "";
+          }
+          const poolForCountry = cur.kuncungCountry
+            ? data.ipEntries.filter((e) => e.country === cur.kuncungCountry)
+            : data.ipEntries;
+          const ipPool = poolForCountry.length > 0 ? poolForCountry : data.ipEntries;
+          if (!cur.kuncungPath && ipPool.length > 0) {
+            const first = ipPool[0];
             cur.kuncungPath = `/${first.ip}:${first.port}`;
           }
         }
@@ -12631,6 +12657,34 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       void syncKuncungPreset();
     });
 
+    const pickIpForCountry = (countryCode: string) => {
+      if (modal.kind !== "proxy-pool" || !modal.kuncungData?.ipEntries.length) return;
+      const filtered = countryCode
+        ? modal.kuncungData.ipEntries.filter((e) => e.country === countryCode)
+        : modal.kuncungData.ipEntries;
+      const pool = filtered.length > 0 ? filtered : modal.kuncungData.ipEntries;
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      modal.kuncungPath = `/${pick.ip}:${pick.port}`;
+    };
+
+    document.querySelectorAll<HTMLButtonElement>("[data-kuncung-quick-country]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (modal.kind !== "proxy-pool") return;
+        const cc = btn.dataset.kuncungQuickCountry ?? "";
+        modal.kuncungCountry = cc;
+        pickIpForCountry(cc);
+        render();
+      });
+    });
+
+    document.querySelector<HTMLSelectElement>("#kuncung-country-select")?.addEventListener("change", (ev) => {
+      if (modal.kind !== "proxy-pool") return;
+      const cc = (ev.currentTarget as HTMLSelectElement).value;
+      modal.kuncungCountry = cc;
+      pickIpForCountry(cc);
+      render();
+    });
+
     document.querySelector<HTMLSelectElement>("#kuncung-mode-select")?.addEventListener("change", (ev) => {
       if (modal.kind !== "proxy-pool") return;
       modal.kuncungMode = (ev.currentTarget as HTMLSelectElement).value;
@@ -12654,9 +12708,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
     document.querySelector("#kuncung-random-ip-btn")?.addEventListener("click", () => {
       if (modal.kind !== "proxy-pool" || !modal.kuncungData?.ipEntries.length) return;
-      const entries = modal.kuncungData.ipEntries;
-      const pick = entries[Math.floor(Math.random() * entries.length)];
-      modal.kuncungPath = `/${pick.ip}:${pick.port}`;
+      pickIpForCountry(modal.kuncungCountry ?? "");
       render();
     });
 
@@ -12701,11 +12753,39 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       );
     });
 
-    document.querySelector("#kuncung-use-sub-btn")?.addEventListener("click", () => {
-      if (modal.kind !== "proxy-pool" || !modal.kuncungOutput) return;
-      modal.sourceTab = "sub";
-      modal.subUrlDraft = modal.kuncungOutput;
+    document.querySelector("#kuncung-use-sub-btn")?.addEventListener("click", async () => {
+      const cur = modal;
+      if (cur.kind !== "proxy-pool" || !cur.kuncungOutput || cur.subFetching) return;
+      const uri = cur.kuncungOutput;
+      cur.sourceTab = "sub";
+      cur.subUrlDraft = uri;
+      cur.subError = undefined;
+      if (!cur.timezoneDraft.trim()) {
+        if (cur.kuncungCountry === "SG") {
+          cur.timezoneDraft = "Asia/Singapore";
+        } else if (cur.kuncungCountry === "US") {
+          cur.timezoneDraft = "America/Los_Angeles";
+        }
+      }
+      cur.subFetching = true;
       render();
+      try {
+        const nodes = await invoke<SubscriptionNode[]>("fetch_subscription_nodes", {
+          source: uri,
+        });
+        if (modal === cur) {
+          cur.subNodes = nodes.map((n) => ({ ...n, enabled: true }));
+        }
+      } catch (err) {
+        if (modal === cur) {
+          cur.subError = String(err);
+        }
+      } finally {
+        if (modal === cur) {
+          cur.subFetching = false;
+          render();
+        }
+      }
     });
 
     document.querySelector("#kuncung-open-qris-btn")?.addEventListener("click", async (ev) => {
