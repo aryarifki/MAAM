@@ -1735,8 +1735,11 @@ async fn reset_site_adapter_overrides(
 }
 
 #[tauri::command]
-async fn check_for_updates(app: AppHandle) -> Result<UpdateCheckResult, String> {
-  updater::check_for_updates(&app).await
+async fn check_for_updates(
+  app: AppHandle,
+  include_ci: Option<bool>,
+) -> Result<UpdateCheckResult, String> {
+  updater::check_for_updates(&app, include_ci.unwrap_or(false)).await
 }
 
 #[tauri::command]

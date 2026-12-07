@@ -1348,6 +1348,7 @@ fn parse_token_endpoint_response(
 }
 
 pub async fn exchange_oauth_code(
+  app: &tauri::AppHandle,
   proxy_url: Option<&Url>,
   code: &str,
   code_verifier: &str,
@@ -1362,6 +1363,46 @@ pub async fn exchange_oauth_code(
       ("code_verifier", code_verifier),
     ])
     .finish();
+  let token_url = format!("{DOT_OAUTH_ISSUER}/oauth/token");
+
+  #[cfg(target_os = "android")]
+  if proxy_url.is_none() {
+    let mut headers = std::collections::HashMap::new();
+    headers.insert(
+      "Content-Type".to_string(),
+      "application/x-www-form-urlencoded".to_string(),
+    );
+    headers.insert(
+      "User-Agent".to_string(),
+      crate::protocol_client::CHROME_UA.to_string(),
+    );
+    let mut last_mobile_err = String::new();
+    for attempt in 0..2 {
+      if attempt > 0 {
+        tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+      }
+      match crate::platform::mobile::http_request(
+        app,
+        "POST",
+        &token_url,
+        headers.clone(),
+        Some(form_body.clone()),
+      )
+      .await
+      {
+        Ok(resp) => {
+          let status = reqwest::StatusCode::from_u16(resp.status)
+            .unwrap_or(reqwest::StatusCode::BAD_GATEWAY);
+          return parse_token_endpoint_response(status, &resp.body, None);
+        }
+        Err(e) => {
+          last_mobile_err = format!("Gagal menukar Token OpenAI (Android HTTP): {e}");
+        }
+      }
+    }
+    return Err(last_mobile_err);
+  }
+  let _ = app;
 
   let mut last_err = String::new();
   for attempt in 0..2 {
@@ -1370,7 +1411,7 @@ pub async fn exchange_oauth_code(
     }
     let client = crate::protocol_client::build_fresh_protocol_http_client(proxy_url, 30)?;
     match client
-      .post(format!("{DOT_OAUTH_ISSUER}/oauth/token"))
+      .post(&token_url)
       .header(
         reqwest::header::CONTENT_TYPE,
         "application/x-www-form-urlencoded",

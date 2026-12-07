@@ -8,6 +8,8 @@ use url::Url;
 
 const LATEST_MANIFEST_URL: &str =
   "https://github.com/aryarifki/MAAM/releases/latest/download/latest.json";
+const CI_MANIFEST_URL: &str =
+  "https://github.com/aryarifki/MAAM/releases/download/ci-latest/ci-latest.json";
 const GITHUB_LATEST_API_URL: &str =
   "https://api.github.com/repos/aryarifki/MAAM/releases/latest";
 const RELEASES_PAGE_URL: &str =
@@ -48,6 +50,8 @@ pub struct UpdateCheckResult {
   pub filename: Option<String>,
   pub size: Option<u64>,
   pub release_page_url: String,
+  pub is_ci_build: bool,
+  pub commit_sha: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -85,6 +89,10 @@ struct LatestManifest {
   pub_date: Option<String>,
   #[serde(default)]
   release_page_url: Option<String>,
+  #[serde(default)]
+  is_ci_build: bool,
+  #[serde(default)]
+  commit_sha: Option<String>,
   #[serde(default)]
   platforms: HashMap<String, LatestPlatformAsset>,
 }
@@ -325,11 +333,18 @@ async fn fetch_text_with_status(
   }
 }
 
-pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, String> {
+pub async fn check_for_updates(
+  app: &AppHandle,
+  include_ci: bool,
+) -> Result<UpdateCheckResult, String> {
   let current_version = app.package_info().version.to_string();
+  let current_commit = option_env!("GITHUB_SHA")
+    .map(|s| s.chars().take(7).collect::<String>())
+    .filter(|s| !s.is_empty());
   let platform_key = crate::platform::current_platform_name();
-  let user_agent = format!("multi-agent-account-manager/{current_version}");
+  let user_agent = format!("muse-account-manager/{current_version}");
 
+  let mut stable_manifest_result: Option<UpdateCheckResult> = None;
   if let Ok((200..=299, body)) =
     fetch_text_with_status(app, LATEST_MANIFEST_URL, &user_agent, Some("application/json")).await
   {
@@ -337,8 +352,8 @@ pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, Str
       let latest_version = clean_version(&manifest.version).to_string();
       let asset = manifest.platforms.get(platform_key);
       let has_update = is_newer_version(&current_version, &latest_version);
-      return Ok(UpdateCheckResult {
-        current_version,
+      let res = UpdateCheckResult {
+        current_version: current_version.clone(),
         latest_version: if latest_version.is_empty() {
           app.package_info().version.to_string()
         } else {
@@ -354,8 +369,62 @@ pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, Str
         release_page_url: manifest
           .release_page_url
           .unwrap_or_else(|| RELEASES_PAGE_URL.to_string()),
-      });
+        is_ci_build: false,
+        commit_sha: manifest.commit_sha,
+      };
+      if res.has_update {
+        return Ok(res);
+      }
+      stable_manifest_result = Some(res);
     }
+  }
+
+  if include_ci {
+    if let Ok((200..=299, ci_body)) =
+      fetch_text_with_status(app, CI_MANIFEST_URL, &user_agent, Some("application/json")).await
+    {
+      if let Ok(ci_manifest) = serde_json::from_str::<LatestManifest>(&ci_body) {
+        if let Some(asset) = ci_manifest.platforms.get(platform_key) {
+          let ci_commit = ci_manifest
+            .commit_sha
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+          let latest_label = clean_version(&ci_manifest.version).to_string();
+          let is_different_commit = match (&current_commit, &ci_commit) {
+            (Some(cur), Some(remote)) => cur != remote,
+            _ => !latest_label.is_empty() && latest_label != current_version,
+          };
+          if is_different_commit {
+            return Ok(UpdateCheckResult {
+              current_version: current_version.clone(),
+              latest_version: if latest_label.is_empty() {
+                format!("{current_version}-ci")
+              } else {
+                latest_label
+              },
+              has_update: true,
+              release_notes: ci_manifest.notes,
+              pub_date: ci_manifest.pub_date,
+              download_url: Some(asset.url.clone()),
+              sha256: extract_sha256_digest(asset.sha256.as_deref()),
+              filename: asset.filename.clone(),
+              size: asset.size,
+              release_page_url: ci_manifest
+                .release_page_url
+                .unwrap_or_else(|| format!("{RELEASES_PAGE_URL}/tag/ci-latest")),
+              is_ci_build: true,
+              commit_sha: ci_commit,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  if let Some(res) = stable_manifest_result {
+    return Ok(res);
   }
 
   let (status, body) = fetch_text_with_status(
@@ -378,6 +447,8 @@ pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, Str
       filename: None,
       size: None,
       release_page_url: RELEASES_PAGE_URL.to_string(),
+      is_ci_build: false,
+      commit_sha: None,
     });
   }
 
@@ -408,6 +479,8 @@ pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, Str
     release_page_url: release
       .html_url
       .unwrap_or_else(|| RELEASES_PAGE_URL.to_string()),
+    is_ci_build: false,
+    commit_sha: None,
   })
 }
 

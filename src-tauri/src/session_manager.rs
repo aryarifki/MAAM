@@ -11015,6 +11015,7 @@ impl SessionManager {
         };
 
         let exchange_res = crate::protocol_dot::exchange_oauth_code(
+          &app_task,
           proxy_task.as_ref(),
           &code,
           &verifier_task,
@@ -11152,6 +11153,7 @@ impl SessionManager {
           }
         }
         crate::protocol_dot::exchange_oauth_code(
+          app,
           proxy_url.as_ref(),
           &code,
           &pending.1,

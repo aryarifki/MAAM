@@ -391,6 +391,8 @@ export interface UpdateCheckResult {
   filename: string | null;
   size: number | null;
   releasePageUrl: string;
+  isCiBuild?: boolean;
+  commitSha?: string | null;
 }
 
 export interface UpdateProgressEvent {

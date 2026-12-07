@@ -3988,6 +3988,23 @@ function formatProgressSummary(evt: UpdateProgressEvent): string {
   return pct || transferred;
 }
 
+const CI_UPDATES_STORAGE_KEY = "maam_ci_updates_enabled";
+
+function isCiUpdatesEnabled(): boolean {
+  try {
+    return localStorage.getItem(CI_UPDATES_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function setCiUpdatesEnabled(enabled: boolean): void {
+  try {
+    localStorage.setItem(CI_UPDATES_STORAGE_KEY, enabled ? "1" : "0");
+  } catch {
+  }
+}
+
 async function runCheckForUpdates(silent: boolean): Promise<void> {
   if (updateState.checking || updateState.installing) return;
   updateState.checking = true;
@@ -4000,7 +4017,9 @@ async function runCheckForUpdates(silent: boolean): Promise<void> {
     }
   }
   try {
-    const res = await invoke<UpdateCheckResult>("check_for_updates");
+    const res = await invoke<UpdateCheckResult>("check_for_updates", {
+      includeCi: isCiUpdatesEnabled(),
+    });
     updateState.result = res;
     updateState.error = null;
     updateState.lastCheckedAt = Date.now();
@@ -4246,8 +4265,11 @@ function renderUpdateModal(): string {
   const res = updateState.result;
   const curVer = res ? res.currentVersion : "...";
   const hasUpdate = Boolean(res?.hasUpdate);
+  const isCiUpdate = Boolean(hasUpdate && res?.isCiBuild);
   const title = hasUpdate
-    ? t("发现新版本 v{0}", escapeHtml(res!.latestVersion))
+    ? isCiUpdate
+      ? t("发现 CI Build 更新 v{0}", escapeHtml(res!.latestVersion))
+      : t("发现新版本 v{0}", escapeHtml(res!.latestVersion))
     : t("检查更新");
 
   const versionRow = res
@@ -4259,12 +4281,21 @@ function renderUpdateModal(): string {
             ? `<span>→</span><span class="update-version-pill latest">${tHtml("最新 v{0}", escapeHtml(res.latestVersion))}</span>`
             : ""
         }
+        ${isCiUpdate ? `<span class="update-version-pill" style="background:rgba(245,158,11,0.16);color:#f59e0b;border-color:rgba(245,158,11,0.35)">${tHtml("CI Build (Prarilis)")}</span>` : ""}
         ${res.size ? `<span class="update-size-label">${escapeHtml(formatBytes(res.size))}</span>` : ""}
       </div>
     `
     : `<div class="modal-desc">${tHtml("正在连接 GitHub Releases 检查版本信息...")}</div>`;
 
   let bodyHtml = "";
+  if (isCiUpdate) {
+    const shaLabel = res?.commitSha ? ` (${escapeHtml(res.commitSha)})` : "";
+    bodyHtml += `
+      <div class="modal-desc" style="margin-bottom:8px;padding:8px 10px;border-radius:8px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.3);color:#fbbf24;font-size:12px">
+        ${tHtml("Pembaruan ini adalah CI Build otomatis (prarilis){0} karena Anda mengaktifkan saluran update CI.", shaLabel)}
+      </div>
+    `;
+  }
   if (updateState.checking && !res) {
     bodyHtml = `
       <div class="update-progress-wrap">
@@ -4285,6 +4316,18 @@ function renderUpdateModal(): string {
       bodyHtml += `<div class="modal-desc">${escapeHtml(noteText || t("当前已是最新版本。"))}</div>`;
     }
   }
+
+  const ciToggleChecked = isCiUpdatesEnabled() ? "checked" : "";
+  const ciToggleDisabled = updateState.checking || updateState.installing ? "disabled" : "";
+  bodyHtml += `
+    <label class="setting-row" for="update-ci-toggle" style="margin-top:10px;padding:8px 10px;border-radius:8px;background:var(--bg-subtle, rgba(148,163,184,0.08));display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer">
+      <div style="display:flex;flex-direction:column;gap:2px">
+        <span style="font-size:13px;font-weight:600">${tHtml("接收 CI Build 更新（测试版）")}</span>
+        <span style="font-size:11.5px;color:var(--text-secondary, #94a3b8)">${tHtml("开启后将接收每次代码提交的 CI 自动构建更新，并附带 CI Build 标识。")}</span>
+      </div>
+      <input id="update-ci-toggle" type="checkbox" ${ciToggleChecked} ${ciToggleDisabled} />
+    </label>
+  `;
 
   const prog = updateState.progress;
   const showProgress =
@@ -13186,6 +13229,13 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     if (stale && !updateState.checking && !updateState.installing) {
       await runCheckForUpdates(false);
     }
+  });
+
+  document.querySelector<HTMLInputElement>("#update-ci-toggle")?.addEventListener("change", async (event) => {
+    const checked = (event.currentTarget as HTMLInputElement).checked;
+    setCiUpdatesEnabled(checked);
+    autoPromptedUpdateVersion = null;
+    await runCheckForUpdates(false);
   });
 
   document.querySelector("#update-recheck-btn")?.addEventListener("click", async () => {

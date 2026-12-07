@@ -2,6 +2,7 @@ name: Build Android ARM64 APK
 
 on:
   push:
+    branches: ["main"]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
@@ -31,11 +32,12 @@ jobs:
     env:
       NDK_VERSION: 28.2.13676358
       BUILD_TOOLS: 37.0.0
-      APK_VARIANT: ${{ github.ref_type == 'tag' && 'release' || inputs.android_variant }}
+      APK_VARIANT: ${{ github.ref_type == 'tag' && 'release' || (github.event_name == 'push' && 'ci' || inputs.android_variant) }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: 10
       - name: Verify version consistency
         run: |
           v_tauri=$(jq -r '.version' src-tauri/tauri.conf.json)
@@ -143,8 +145,8 @@ jobs:
             --ks-pass pass:android --key-pass pass:android \
             --out "$RUNNER_TEMP/muse-account-manager-android-arm64-debug.apk" \
             "$unsigned_apk"
-      - name: Sign release APK (ARM64)
-        if: env.APK_VARIANT == 'release'
+      - name: Sign release / CI APK (ARM64)
+        if: env.APK_VARIANT == 'release' || env.APK_VARIANT == 'ci'
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -155,19 +157,80 @@ jobs:
           : "${ANDROID_KEYSTORE_BASE64:?Missing release keystore}"
           unsigned_apk=$(find src-tauri/gen/android/app/build/outputs/apk -path '*/release/*' -name '*-unsigned.apk' -type f | head -n 1)
           if [ -z "$unsigned_apk" ]; then
-            echo "Unsigned release APK not found" >&2
+            echo "Unsigned APK not found" >&2
             exit 1
           fi
+          out_name="muse-account-manager-android-arm64-${APK_VARIANT}.apk"
           keystore="$RUNNER_TEMP/android-release.keystore"
           trap 'rm -f "$keystore"' EXIT
           printf %s "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
           "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" sign \
             --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
             --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
-            --out "$RUNNER_TEMP/muse-account-manager-android-arm64-release.apk" \
+            --out "$RUNNER_TEMP/$out_name" \
             "$unsigned_apk"
       - name: Verify APK signature
         run: '"$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" verify "$RUNNER_TEMP"/muse-account-manager-android-arm64-*.apk'
+      - name: Publish CI Build APK & ci-latest.json (Pre-Release)
+        if: env.APK_VARIANT == 'ci'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ci_dir="$RUNNER_TEMP/ci-publish"
+          mkdir -p "$ci_dir"
+          apk_file="$RUNNER_TEMP/muse-account-manager-android-arm64-ci.apk"
+          cp "$apk_file" "$ci_dir/muse-account-manager-android-arm64-ci.apk"
+
+          cfg_version=$(jq -r '.version' src-tauri/tauri.conf.json)
+          short_sha=$(printf '%s' "$GITHUB_SHA" | cut -c1-7)
+          ci_version="${cfg_version}-ci.${short_sha}"
+          apk_sha=$(sha256sum "$ci_dir/muse-account-manager-android-arm64-ci.apk" | awk '{print $1}')
+          apk_size=$(stat -c%s "$ci_dir/muse-account-manager-android-arm64-ci.apk")
+          pub_date=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          commit_notes=$(git log -n 5 --pretty=format:"- %s (%h)" 2>/dev/null || echo "- CI Build ${short_sha}")
+          notes=$(printf '[CI Build · %s]\n%s' "$short_sha" "$commit_notes")
+          base_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/ci-latest"
+
+          jq -n \
+            --arg version "$ci_version" \
+            --arg notes "$notes" \
+            --arg pub_date "$pub_date" \
+            --arg release_page_url "https://github.com/${GITHUB_REPOSITORY}/releases/tag/ci-latest" \
+            --arg commit_sha "$short_sha" \
+            --arg apk_url "${base_url}/muse-account-manager-android-arm64-ci.apk" \
+            --arg apk_sha "$apk_sha" \
+            --argjson apk_size "$apk_size" \
+            '{
+              version: $version,
+              notes: $notes,
+              pub_date: $pub_date,
+              release_page_url: $release_page_url,
+              is_ci_build: true,
+              commit_sha: $commit_sha,
+              platforms: {
+                android: {
+                  url: $apk_url,
+                  sha256: $apk_sha,
+                  filename: "muse-account-manager-android-arm64-ci.apk",
+                  size: $apk_size
+                }
+              }
+            }' > "$ci_dir/ci-latest.json"
+
+          if gh release view ci-latest >/dev/null 2>&1; then
+            gh release upload ci-latest "$ci_dir/muse-account-manager-android-arm64-ci.apk" "$ci_dir/ci-latest.json" --clobber
+            gh release edit ci-latest --prerelease --title "Muse Account Manager (CI Build ${short_sha})" --notes "$notes"
+          else
+            gh release create ci-latest "$ci_dir/muse-account-manager-android-arm64-ci.apk" "$ci_dir/ci-latest.json" \
+              --prerelease \
+              --target "$GITHUB_SHA" \
+              --title "Muse Account Manager (CI Build ${short_sha})" \
+              --notes "$notes"
+          fi
+          {
+            echo "### Unduh CI Build APK Langsung (${short_sha})"
+            echo "- [muse-account-manager-android-arm64-ci.apk](${base_url}/muse-account-manager-android-arm64-ci.apk)"
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Publish direct debug APK (Pre-Release)
         if: env.APK_VARIANT == 'debug'
         env:
