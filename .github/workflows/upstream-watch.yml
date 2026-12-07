@@ -42,16 +42,18 @@ jobs:
             exit 0
           fi
 
-          echo "Versi upstream terbaru: $upstream_version ($tag_name)"
-          if [ "$upstream_version" = "$current_version" ]; then
-            echo "Versi sudah sama dengan repo sumber. Tidak ada update."
+          synced_upstream="0.5.1"
+          echo "Versi upstream terbaru: $upstream_version ($tag_name) | Basis upstream tersinkron: $synced_upstream"
+          highest_upstream=$(printf '%s\n%s\n' "$synced_upstream" "$upstream_version" | sort -V | tail -n 1)
+          if [ "$highest_upstream" = "$synced_upstream" ]; then
+            echo "Rilis upstream $tag_name sudah terintegrasi (<= v${synced_upstream}). Tidak perlu membuat issue."
             exit 0
           fi
 
           existing=$(gh issue list \
             --repo "${{ github.repository }}" \
             --state all \
-            --search "\"[Upstream Update] ${tag_name}\" in:title" \
+            --search "\"[Upstream Update]\" \"${tag_name}\" in:title" \
             --json number \
             --jq 'length')
 
