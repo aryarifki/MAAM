@@ -1353,7 +1353,6 @@ pub async fn exchange_oauth_code(
   code_verifier: &str,
   redirect_uri: &str,
 ) -> Result<DotOAuthCredentials, String> {
-  let client = build_protocol_http_client(proxy_url, 30)?;
   let form_body = url::form_urlencoded::Serializer::new(String::new())
     .extend_pairs([
       ("grant_type", "authorization_code"),
@@ -1363,19 +1362,37 @@ pub async fn exchange_oauth_code(
       ("code_verifier", code_verifier),
     ])
     .finish();
-  let resp = client
-    .post(format!("{DOT_OAUTH_ISSUER}/oauth/token"))
-    .header(
-      reqwest::header::CONTENT_TYPE,
-      "application/x-www-form-urlencoded",
-    )
-    .body(form_body)
-    .send()
-    .await
-    .map_err(|e| format!("换取 OpenAI Token 失败: {e}"))?;
-  let status = resp.status();
-  let body = resp.text().await.unwrap_or_default();
-  parse_token_endpoint_response(status, &body, None)
+
+  let mut last_err = String::new();
+  for attempt in 0..2 {
+    if attempt > 0 {
+      tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    }
+    let client = crate::protocol_client::build_fresh_protocol_http_client(proxy_url, 30)?;
+    match client
+      .post(format!("{DOT_OAUTH_ISSUER}/oauth/token"))
+      .header(
+        reqwest::header::CONTENT_TYPE,
+        "application/x-www-form-urlencoded",
+      )
+      .body(form_body.clone())
+      .send()
+      .await
+    {
+      Ok(resp) => {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        return parse_token_endpoint_response(status, &body, None);
+      }
+      Err(e) => {
+        last_err = format!(
+          "Gagal menukar Token OpenAI: {}",
+          crate::protocol_client::format_reqwest_error(&e)
+        );
+      }
+    }
+  }
+  Err(last_err)
 }
 
 pub async fn refresh_oauth_token(
@@ -1400,7 +1417,12 @@ pub async fn refresh_oauth_token(
     .body(form_body)
     .send()
     .await
-    .map_err(|e| format!("刷新 OpenAI Token 失败: {e}"))?;
+    .map_err(|e| {
+      format!(
+        "Gagal menyegarkan Token OpenAI: {}",
+        crate::protocol_client::format_reqwest_error(&e)
+      )
+    })?;
   let status = resp.status();
   let body = resp.text().await.unwrap_or_default();
   parse_token_endpoint_response(status, &body, existing)

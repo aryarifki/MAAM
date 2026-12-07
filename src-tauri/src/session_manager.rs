@@ -10975,7 +10975,7 @@ impl SessionManager {
         if let Some(err_msg) = err_opt {
           let html = Self::format_dot_oauth_callback_html(
             false,
-            "OpenAI 授权未完成",
+            "Otorisasi OpenAI Belum Selesai",
             &err_msg,
           );
           let resp = format!(
@@ -10989,7 +10989,7 @@ impl SessionManager {
           if locked.dot_browser_waiting_uuid.as_deref() == Some(uuid_task.as_str()) {
             locked.dot_browser_waiting_uuid = None;
             locked.dot_oauth_authorize_url = None;
-            locked.notice = Some(format!("OpenAI 授权失败: {err_msg}"));
+            locked.notice = Some(format!("Otorisasi OpenAI gagal: {err_msg}"));
             let s = Self::snapshot_from_locked(&locked);
             drop(locked);
             mgr_task.emit_snapshot(&app_task, &s);
@@ -11001,7 +11001,7 @@ impl SessionManager {
         let Some(code) = code_opt.filter(|_| state_ok) else {
           let html = Self::format_dot_oauth_callback_html(
             false,
-            "授权校验失败",
+            "Verifikasi Otorisasi Gagal",
             "Callback tidak memiliki kode otorisasi atau state tidak cocok. Silakan kembali ke Muse Account Manager dan ulangi login.",
           );
           let resp = format!(
@@ -11025,7 +11025,7 @@ impl SessionManager {
           Ok(creds) => {
             let html = Self::format_dot_oauth_callback_html(
               true,
-              "授权成功，可关闭此标签页",
+              "Otorisasi Berhasil, Anda Dapat Menutup Tab Ini",
               "Sinkronisasi kredensial ChatGPT Dot selesai. Silakan kembali ke Muse Account Manager untuk melanjutkan obrolan.",
             );
             let resp = format!(
@@ -11046,7 +11046,7 @@ impl SessionManager {
                 &app_task,
                 &uuid_task,
                 creds,
-                "ChatGPT Dot 授权登录成功",
+                "Login OAuth ChatGPT Dot berhasil",
               )
               .await;
             break;
@@ -11054,7 +11054,7 @@ impl SessionManager {
           Err(err) => {
             let html = Self::format_dot_oauth_callback_html(
               false,
-              "换取登录凭据失败",
+              "Gagal Menukar Kredensial Login",
               &err,
             );
             let resp = format!(

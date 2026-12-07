@@ -78,13 +78,13 @@ pub fn evict_protocol_http_client(proxy_url: Option<&url::Url>) {
 pub fn classify_transport_hint(chain: &str, is_timeout: bool, is_connect: bool) -> Option<&'static str> {
   let lower = chain.to_ascii_lowercase();
   if lower.contains("503") || lower.contains("tunnel") {
-    Some("代理隧道不可用，请检查账号代理或系统代理节点")
+    Some("Terowongan proxy tidak tersedia, periksa proxy akun atau proxy sistem")
   } else if lower.contains("407") {
-    Some("代理认证失败 (HTTP 407)")
+    Some("Autentikasi proxy gagal (HTTP 407)")
   } else if is_timeout || lower.contains("timed out") || lower.contains("timeout") {
-    Some("连接超时")
+    Some("Koneksi timeout")
   } else if is_connect {
-    Some("网络连接失败，请检查代理或网络")
+    Some("Koneksi jaringan gagal, periksa proxy atau koneksi internet Anda")
   } else {
     None
   }
