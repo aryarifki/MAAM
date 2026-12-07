@@ -182,6 +182,20 @@ async function refreshProxyHealth(providerId: ProviderId): Promise<void> {
 
 const ICON_PROXY_STATUS = `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M2.3 8h11.4"/><path d="M8 2a8.6 8.6 0 0 1 2.4 6A8.6 8.6 0 0 1 8 14a8.6 8.6 0 0 1-2.4-6A8.6 8.6 0 0 1 8 2z"/></svg>`;
 
+type ProxiflyCountryCount = {
+  code: string;
+  count: number;
+};
+
+type ProxiflyPresetResponse = {
+  sourceUrl: string;
+  proxies: string[];
+  totalAvailable: number;
+  matchedCount: number;
+  countries: ProxiflyCountryCount[];
+  fetchedAtMs: number;
+};
+
 type ModalMode =
   | { kind: "none" }
   | ({ kind: "add"; providerId: ProviderId } & AccountDraft)
@@ -214,6 +228,12 @@ type ModalMode =
       relaySaving?: boolean;
       relayError?: string;
       relaySavedMsg?: string;
+      proxiflyLoading?: boolean;
+      proxiflyCountry?: string;
+      proxiflyCountries?: ProxiflyCountryCount[];
+      proxiflyTotal?: number;
+      proxiflyStatusMsg?: string;
+      proxiflyError?: string;
     }
   | {
       kind: "group";
@@ -5848,6 +5868,34 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                       }
                     `
                 }
+              </div>
+              <div class="proxifly-preset-box">
+                <div class="proxifly-preset-head">
+                  <span class="modal-desc" style="margin:0;font-weight:600;">${tHtml("Preset SOCKS5 Realtime (proxifly/free-proxy-list)")}</span>
+                  <button id="proxifly-sync-btn" class="btn mini-test-btn" type="button" ${ppModal.proxiflyLoading || busyPool ? "disabled" : ""}>${ppModal.proxiflyLoading ? tHtml("Menyinkronkan...") : tHtml("Sinkronkan SOCKS5")}</button>
+                </div>
+                <div class="preset-chips" style="margin:6px 0 4px;">
+                  <button class="preset-chip ${(ppModal.proxiflyCountry ?? "SG") === "SG" ? "active" : ""}" data-proxifly-country="SG" type="button" ${ppModal.proxiflyLoading || busyPool ? "disabled" : ""}>${tHtml("Preset SG (Singapore)")}</button>
+                  <button class="preset-chip ${ppModal.proxiflyCountry === "US" ? "active" : ""}" data-proxifly-country="US" type="button" ${ppModal.proxiflyLoading || busyPool ? "disabled" : ""}>${tHtml("Preset US (Amerika)")}</button>
+                  <button class="preset-chip ${ppModal.proxiflyCountry === "" ? "active" : ""}" data-proxifly-country="" type="button" ${ppModal.proxiflyLoading || busyPool ? "disabled" : ""}>${tHtml("Semua Negara")}</button>
+                </div>
+                ${
+                  (ppModal.proxiflyCountries ?? []).length > 0
+                    ? `
+                      <select id="proxifly-country-select" class="modal-input modal-select" ${ppModal.proxiflyLoading || busyPool ? "disabled" : ""}>
+                        <option value="" ${ppModal.proxiflyCountry === "" ? "selected" : ""}>${tHtml("Semua Negara ({0})", ppModal.proxiflyTotal ?? 0)}</option>
+                        ${(ppModal.proxiflyCountries ?? [])
+                          .map(
+                            (c) =>
+                              `<option value="${escapeHtml(c.code)}" ${(ppModal.proxiflyCountry ?? "SG") === c.code ? "selected" : ""}>${escapeHtml(c.code)} (${c.count})</option>`
+                          )
+                          .join("")}
+                      </select>
+                    `
+                    : ""
+                }
+                ${ppModal.proxiflyStatusMsg ? `<div class="proxifly-status-ok" role="status">${escapeHtml(ppModal.proxiflyStatusMsg)}</div>` : ""}
+                ${ppModal.proxiflyError ? `<div class="update-error-box" role="alert">${escapeHtml(ppModal.proxiflyError)}</div>` : ""}
               </div>
               <label class="modal-desc" for="pool-timezone-input">${tHtml("联动默认时区（可选）")}</label>
               <input id="pool-timezone-input" class="modal-input" maxlength="64" placeholder="${tHtml("如 America/Los_Angeles（新绑定账号自动应用）")}" value="${escapeHtml(ppModal.timezoneDraft)}" ${saving ? "disabled" : ""} />
@@ -12082,6 +12130,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           relayManualUrlDraft: modal.relayManualUrlDraft,
           relayBypassTunDraft: modal.relayBypassTunDraft,
           relaySavedMsg: modal.relaySavedMsg,
+          proxiflyLoading: modal.proxiflyLoading,
+          proxiflyCountry: modal.proxiflyCountry,
+          proxiflyCountries: modal.proxiflyCountries,
+          proxiflyTotal: modal.proxiflyTotal,
+          proxiflyStatusMsg: modal.proxiflyStatusMsg,
+          proxiflyError: modal.proxiflyError,
         };
         render();
       });
@@ -12107,6 +12161,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         relayManualUrlDraft: modal.relayManualUrlDraft,
         relayBypassTunDraft: modal.relayBypassTunDraft,
         relaySavedMsg: modal.relaySavedMsg,
+        proxiflyLoading: modal.proxiflyLoading,
+        proxiflyCountry: modal.proxiflyCountry,
+        proxiflyCountries: modal.proxiflyCountries,
+        proxiflyTotal: modal.proxiflyTotal,
+        proxiflyStatusMsg: modal.proxiflyStatusMsg,
+        proxiflyError: modal.proxiflyError,
       };
       render();
     });
@@ -12390,6 +12450,77 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           render();
         }
       }
+    });
+
+    const syncProxiflySocks5 = async (countryOverride?: string) => {
+      const cur = modal;
+      if (cur.kind !== "proxy-pool" || cur.proxiflyLoading) return;
+      const targetCountry = countryOverride !== undefined ? countryOverride : (cur.proxiflyCountry ?? "SG");
+      cur.proxiflyCountry = targetCountry;
+      cur.proxiflyLoading = true;
+      cur.proxiflyError = undefined;
+      cur.proxiflyStatusMsg = undefined;
+      render();
+      try {
+        const res = await Promise.race([
+          invoke<ProxiflyPresetResponse>("fetch_proxifly_socks5", {
+            country: targetCountry || null,
+            limit: 25,
+          }),
+          new Promise<ProxiflyPresetResponse>((_, reject) =>
+            window.setTimeout(
+              () => reject(new Error(t("Sinkronisasi proxifly timeout (>28 detik). Periksa koneksi internet Anda."))),
+              28_000
+            )
+          ),
+        ]);
+        cur.proxiflyCountries = res.countries;
+        cur.proxiflyTotal = res.totalAvailable;
+        cur.sourceTab = "manual";
+        cur.proxiesDraft = res.proxies.join("\n");
+        if (!cur.timezoneDraft.trim()) {
+          if (targetCountry === "SG") {
+            cur.timezoneDraft = "Asia/Singapore";
+          } else if (targetCountry === "US") {
+            cur.timezoneDraft = "America/Los_Angeles";
+          }
+        }
+        const timeStr = new Date(res.fetchedAtMs || Date.now()).toLocaleTimeString();
+        cur.proxiflyStatusMsg = t(
+          "Berhasil memuat {0} proxy SOCKS5 ({1} tersedia dari {2} total) · {3}",
+          res.proxies.length,
+          res.matchedCount,
+          res.totalAvailable,
+          timeStr
+        );
+      } catch (err) {
+        cur.proxiflyStatusMsg = undefined;
+        cur.proxiflyError = t(
+          "Gagal menyinkronkan SOCKS5 proxifly: {0}",
+          err instanceof Error ? err.message : String(err)
+        );
+      } finally {
+        cur.proxiflyLoading = false;
+        if (modal === cur) {
+          render();
+        }
+      }
+    };
+
+    document.querySelector("#proxifly-sync-btn")?.addEventListener("click", () => {
+      void syncProxiflySocks5();
+    });
+
+    document.querySelectorAll<HTMLButtonElement>("[data-proxifly-country]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const cc = btn.dataset.proxiflyCountry ?? "";
+        void syncProxiflySocks5(cc);
+      });
+    });
+
+    document.querySelector<HTMLSelectElement>("#proxifly-country-select")?.addEventListener("change", (ev) => {
+      const cc = (ev.currentTarget as HTMLSelectElement).value;
+      void syncProxiflySocks5(cc);
     });
 
     document.querySelector("#pool-delete-btn")?.addEventListener("click", async () => {

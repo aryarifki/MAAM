@@ -10552,3 +10552,33 @@ body.wx-col-resizing * {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.proxifly-preset-box {
+  margin-top: 10px;
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--md-sys-color-surface-container-low);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.proxifly-preset-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.proxifly-status-ok {
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid var(--online);
+  color: var(--online);
+  font-size: 12px;
+  font-weight: 500;
+}

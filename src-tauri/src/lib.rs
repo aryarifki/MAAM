@@ -7,6 +7,7 @@ mod protocol_hark;
 mod protocol_muse;
 mod protocol_xiaodou;
 mod providers;
+mod proxifly_preset;
 mod proxy_bridge;
 mod session_manager;
 mod singbox_sidecar;
@@ -1761,6 +1762,14 @@ async fn get_community_qr(force: Option<bool>) -> Result<updater::CommunityQrInf
 }
 
 #[tauri::command]
+async fn fetch_proxifly_socks5(
+  country: Option<String>,
+  limit: Option<usize>,
+) -> Result<proxifly_preset::ProxiflyPresetResponse, String> {
+  proxifly_preset::fetch_proxifly_socks5(country, limit).await
+}
+
+#[tauri::command]
 async fn window_control(
   app: AppHandle,
   webview: tauri::Webview,
@@ -2157,6 +2166,7 @@ pub fn run() {
       check_for_updates,
       download_and_install_update,
       get_community_qr,
+      fetch_proxifly_socks5,
       window_control,
       open_external_url,
       export_sync_bundle,

@@ -94,6 +94,7 @@ const APP_COMMANDS: &[&str] = &[
   "check_for_updates",
   "download_and_install_update",
   "get_community_qr",
+  "fetch_proxifly_socks5",
   "window_control",
   "open_external_url",
   "export_sync_bundle",
