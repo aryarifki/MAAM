@@ -1347,6 +1347,95 @@ fn parse_token_endpoint_response(
   Ok(creds)
 }
 
+async fn resolve_host_via_doh_ip(host: &str) -> Option<std::net::IpAddr> {
+  let Ok(client) = crate::platform::new_reqwest_client_builder()
+    .user_agent(crate::protocol_client::CHROME_UA)
+    .timeout(std::time::Duration::from_secs(8))
+    .build()
+  else {
+    return None;
+  };
+  let endpoints = [
+    format!("https://1.1.1.1/dns-query?name={host}&type=A"),
+    format!("https://8.8.8.8/resolve?name={host}&type=A"),
+  ];
+  for endpoint in endpoints {
+    let Ok(resp) = client
+      .get(&endpoint)
+      .header(reqwest::header::ACCEPT, "application/dns-json")
+      .send()
+      .await
+    else {
+      continue;
+    };
+    if !resp.status().is_success() {
+      continue;
+    }
+    let Ok(val) = resp.json::<Value>().await else {
+      continue;
+    };
+    if let Some(answers) = val.get("Answer").and_then(|v| v.as_array()) {
+      for ans in answers {
+        if ans.get("type").and_then(|v| v.as_u64()) != Some(1) {
+          continue;
+        }
+        if let Some(data) = ans.get("data").and_then(|v| v.as_str()) {
+          if let Ok(ip) = data.trim().parse::<std::net::IpAddr>() {
+            return Some(ip);
+          }
+        }
+      }
+    }
+  }
+  None
+}
+
+async fn exchange_oauth_via_doh_fallback(
+  token_url: &str,
+  form_body: &str,
+) -> Option<Result<DotOAuthCredentials, String>> {
+  let parsed = Url::parse(token_url).ok()?;
+  let host = parsed.host_str()?.to_string();
+  let ip = resolve_host_via_doh_ip(&host).await?;
+  let client = crate::platform::new_reqwest_client_builder()
+    .user_agent(crate::protocol_client::CHROME_UA)
+    .connect_timeout(std::time::Duration::from_secs(10))
+    .timeout(std::time::Duration::from_secs(30))
+    .resolve(&host, std::net::SocketAddr::new(ip, 443))
+    .build()
+    .ok()?;
+  let resp = match client
+    .post(token_url)
+    .header(
+      reqwest::header::CONTENT_TYPE,
+      "application/x-www-form-urlencoded",
+    )
+    .body(form_body.to_string())
+    .send()
+    .await
+  {
+    Ok(r) => r,
+    Err(e) => {
+      return Some(Err(format!(
+        "Gagal menukar Token OpenAI (DoH {ip}): {}",
+        crate::protocol_client::format_reqwest_error(&e)
+      )));
+    }
+  };
+  let status = resp.status();
+  let body = resp.text().await.unwrap_or_default();
+  Some(parse_token_endpoint_response(status, &body, None))
+}
+
+fn is_dns_resolution_error(err: &str) -> bool {
+  let lower = err.to_ascii_lowercase();
+  lower.contains("unable to resolve host")
+    || lower.contains("no address associated with hostname")
+    || lower.contains("dns error")
+    || lower.contains("failed to lookup address")
+    || lower.contains("unknownhostexception")
+}
+
 pub async fn exchange_oauth_code(
   app: &tauri::AppHandle,
   proxy_url: Option<&Url>,
@@ -1377,9 +1466,10 @@ pub async fn exchange_oauth_code(
       crate::protocol_client::CHROME_UA.to_string(),
     );
     let mut last_mobile_err = String::new();
-    for attempt in 0..2 {
-      if attempt > 0 {
-        tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    let delays_ms = [0u64, 800, 1500];
+    for delay in delays_ms {
+      if delay > 0 {
+        tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
       }
       match crate::platform::mobile::http_request(
         app,
@@ -1398,6 +1488,11 @@ pub async fn exchange_oauth_code(
         Err(e) => {
           last_mobile_err = format!("Gagal menukar Token OpenAI (Android HTTP): {e}");
         }
+      }
+    }
+    if is_dns_resolution_error(&last_mobile_err) {
+      if let Some(doh_res) = exchange_oauth_via_doh_fallback(&token_url, &form_body).await {
+        return doh_res;
       }
     }
     return Err(last_mobile_err);
@@ -1431,6 +1526,11 @@ pub async fn exchange_oauth_code(
           crate::protocol_client::format_reqwest_error(&e)
         );
       }
+    }
+  }
+  if proxy_url.is_none() && is_dns_resolution_error(&last_err) {
+    if let Some(doh_res) = exchange_oauth_via_doh_fallback(&token_url, &form_body).await {
+      return doh_res;
     }
   }
   Err(last_err)

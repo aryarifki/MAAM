@@ -11014,67 +11014,122 @@ impl SessionManager {
           continue;
         };
 
-        let exchange_res = crate::protocol_dot::exchange_oauth_code(
-          &app_task,
-          proxy_task.as_ref(),
-          &code,
-          &verifier_task,
-          &redirect_task,
-        )
-        .await;
-        match exchange_res {
-          Ok(creds) => {
-            let html = Self::format_dot_oauth_callback_html(
-              true,
-              "Otorisasi Berhasil, Anda Dapat Menutup Tab Ini",
-              "Sinkronisasi kredensial ChatGPT Dot selesai. Silakan kembali ke Muse Account Manager untuk melanjutkan obrolan.",
-            );
-            let resp = format!(
-              "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-              html.len(),
-              html
-            );
-            let _ = stream.write_all(resp.as_bytes()).await;
-            let _ = stream.shutdown().await;
-            {
-              let mut guard = mgr_task.dot_oauth_pending.lock().unwrap();
-              if guard.as_ref().is_some_and(|p| p.uuid == uuid_task && p.state == expected_state) {
-                *guard = None;
+        #[cfg(target_os = "android")]
+        {
+          let html = "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Muse Account Manager</title><style>body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#f8fafc;color:#0f172a;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:20px}.card{background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:24px 28px;max-width:420px;box-shadow:0 10px 30px rgba(15,23,42,.08);text-align:center}.dot{width:12px;height:12px;border-radius:999px;background:#10a37f;display:inline-block;margin-bottom:10px}h1{font-size:18px;margin:0 0 8px}p{font-size:13.5px;color:#475569;line-height:1.5;margin:0 0 16px}.btn{display:inline-block;padding:10px 22px;background:#10a37f;color:#fff;border-radius:8px;text-decoration:none;font-weight:600;font-size:14px}</style></head><body><div class=\"card\"><span class=\"dot\"></span><h1>Otorisasi Diterima</h1><p>Mengembalikan ke Muse Account Manager untuk menyelesaikan login…</p><a class=\"btn\" href=\"hark-desktop://oauth-done\">Kembali ke Muse Account Manager</a></div><script>try{window.location.replace('hark-desktop://oauth-done');}catch(e){}setTimeout(function(){window.close()},800);</script></body></html>";
+          let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            html.len(),
+            html
+          );
+          let _ = stream.write_all(resp.as_bytes()).await;
+          let _ = stream.shutdown().await;
+
+          tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+          let exchange_res = crate::protocol_dot::exchange_oauth_code(
+            &app_task,
+            proxy_task.as_ref(),
+            &code,
+            &verifier_task,
+            &redirect_task,
+          )
+          .await;
+          match exchange_res {
+            Ok(creds) => {
+              {
+                let mut guard = mgr_task.dot_oauth_pending.lock().unwrap();
+                if guard.as_ref().is_some_and(|p| p.uuid == uuid_task && p.state == expected_state) {
+                  *guard = None;
+                }
+              }
+              let _ = mgr_task
+                .apply_dot_oauth_credentials(
+                  &app_task,
+                  &uuid_task,
+                  creds,
+                  "Login OAuth ChatGPT Dot berhasil",
+                )
+                .await;
+            }
+            Err(err) => {
+              let mut locked = mgr_task.inner.lock().await;
+              if locked.dot_browser_waiting_uuid.as_deref() == Some(uuid_task.as_str()) {
+                locked.dot_browser_waiting_uuid = None;
+                locked.dot_oauth_authorize_url = None;
+                locked.notice = Some(err);
+                let s = Self::snapshot_from_locked(&locked);
+                drop(locked);
+                mgr_task.emit_snapshot(&app_task, &s);
               }
             }
-            let _ = mgr_task
-              .apply_dot_oauth_credentials(
-                &app_task,
-                &uuid_task,
-                creds,
-                "Login OAuth ChatGPT Dot berhasil",
-              )
-              .await;
-            break;
           }
-          Err(err) => {
-            let html = Self::format_dot_oauth_callback_html(
-              false,
-              "Gagal Menukar Kredensial Login",
-              &err,
-            );
-            let resp = format!(
-              "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-              html.len(),
-              html
-            );
-            let _ = stream.write_all(resp.as_bytes()).await;
-            let _ = stream.shutdown().await;
-            let mut locked = mgr_task.inner.lock().await;
-            if locked.dot_browser_waiting_uuid.as_deref() == Some(uuid_task.as_str()) {
-              locked.dot_browser_waiting_uuid = None;
-              locked.dot_oauth_authorize_url = None;
-              locked.notice = Some(err);
-              let s = Self::snapshot_from_locked(&locked);
-              drop(locked);
-              mgr_task.emit_snapshot(&app_task, &s);
+          break;
+        }
+
+        #[cfg(not(target_os = "android"))]
+        {
+          let exchange_res = crate::protocol_dot::exchange_oauth_code(
+            &app_task,
+            proxy_task.as_ref(),
+            &code,
+            &verifier_task,
+            &redirect_task,
+          )
+          .await;
+          match exchange_res {
+            Ok(creds) => {
+              let html = Self::format_dot_oauth_callback_html(
+                true,
+                "Otorisasi Berhasil, Anda Dapat Menutup Tab Ini",
+                "Sinkronisasi kredensial ChatGPT Dot selesai. Silakan kembali ke Muse Account Manager untuk melanjutkan obrolan.",
+              );
+              let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                html.len(),
+                html
+              );
+              let _ = stream.write_all(resp.as_bytes()).await;
+              let _ = stream.shutdown().await;
+              {
+                let mut guard = mgr_task.dot_oauth_pending.lock().unwrap();
+                if guard.as_ref().is_some_and(|p| p.uuid == uuid_task && p.state == expected_state) {
+                  *guard = None;
+                }
+              }
+              let _ = mgr_task
+                .apply_dot_oauth_credentials(
+                  &app_task,
+                  &uuid_task,
+                  creds,
+                  "Login OAuth ChatGPT Dot berhasil",
+                )
+                .await;
+              break;
             }
-            break;
+            Err(err) => {
+              let html = Self::format_dot_oauth_callback_html(
+                false,
+                "Gagal Menukar Kredensial Login",
+                &err,
+              );
+              let resp = format!(
+                "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                html.len(),
+                html
+              );
+              let _ = stream.write_all(resp.as_bytes()).await;
+              let _ = stream.shutdown().await;
+              let mut locked = mgr_task.inner.lock().await;
+              if locked.dot_browser_waiting_uuid.as_deref() == Some(uuid_task.as_str()) {
+                locked.dot_browser_waiting_uuid = None;
+                locked.dot_oauth_authorize_url = None;
+                locked.notice = Some(err);
+                let s = Self::snapshot_from_locked(&locked);
+                drop(locked);
+                mgr_task.emit_snapshot(&app_task, &s);
+              }
+              break;
+            }
           }
         }
       }
