@@ -1104,4 +1104,9 @@ export const indonesian = {
   "Semua Negara ({0})": "Semua Negara ({0})",
   "Negara / Server ({0})": "Negara / Server ({0})",
   "Pakai di Proxy Pool": "Pakai di Proxy Pool",
+  "Sinkronisasi preset timeout (>28 detik). Periksa koneksi internet Anda.": "Sinkronisasi preset timeout (>28 detik). Periksa koneksi internet Anda.",
+  "Sinkronisasi berhasil: {0} server ({1} negara) · {2}": "Sinkronisasi berhasil: {0} server ({1} negara) · {2}",
+  "Gagal menyinkronkan preset: {0}": "Gagal menyinkronkan preset: {0}",
+  "Generate URI timeout (>24 detik). Periksa koneksi internet Anda.": "Generate URI timeout (>24 detik). Periksa koneksi internet Anda.",
+  "URI proxy berhasil dibuat.": "URI proxy berhasil dibuat.",
 } as const;

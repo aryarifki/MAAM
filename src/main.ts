@@ -251,6 +251,7 @@ type ModalMode =
       kuncungLoading?: boolean;
       kuncungGenerating?: boolean;
       kuncungError?: string;
+      kuncungStatusMsg?: string;
       kuncungData?: KuncungPresetData | null;
       kuncungBug?: string;
       kuncungWorker?: string;
@@ -5983,6 +5984,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                     <div class="modal-hint" style="margin:0;">
                       ${tHtml("Preset default SG & US untuk bypass region Muse/AI, atau pilih negara mana saja secara realtime. Android menjalankan VLESS/Trojan langsung secara native di dalam aplikasi.")}
                     </div>
+                    ${ppModal.kuncungStatusMsg ? `<div class="kuncung-status-ok" role="status">${escapeHtml(ppModal.kuncungStatusMsg)}</div>` : ""}
                     ${ppModal.kuncungError ? `<div class="update-error-box" role="alert">${escapeHtml(ppModal.kuncungError)}</div>` : ""}
                     ${
                       ppModal.kuncungData
@@ -12278,6 +12280,22 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           relayManualUrlDraft: modal.relayManualUrlDraft,
           relayBypassTunDraft: modal.relayBypassTunDraft,
           relaySavedMsg: modal.relaySavedMsg,
+          kuncungOpen: modal.kuncungOpen,
+          kuncungLoading: modal.kuncungLoading,
+          kuncungGenerating: modal.kuncungGenerating,
+          kuncungError: modal.kuncungError,
+          kuncungStatusMsg: modal.kuncungStatusMsg,
+          kuncungData: modal.kuncungData,
+          kuncungBug: modal.kuncungBug,
+          kuncungWorker: modal.kuncungWorker,
+          kuncungProtocol: modal.kuncungProtocol,
+          kuncungMode: modal.kuncungMode,
+          kuncungCountry: modal.kuncungCountry,
+          kuncungPath: modal.kuncungPath,
+          kuncungOutput: modal.kuncungOutput,
+          errorLogsOpen: modal.errorLogsOpen,
+          errorLogsLoading: modal.errorLogsLoading,
+          errorLogs: modal.errorLogs,
         };
         render();
       });
@@ -12303,6 +12321,22 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         relayManualUrlDraft: modal.relayManualUrlDraft,
         relayBypassTunDraft: modal.relayBypassTunDraft,
         relaySavedMsg: modal.relaySavedMsg,
+        kuncungOpen: modal.kuncungOpen,
+        kuncungLoading: modal.kuncungLoading,
+        kuncungGenerating: modal.kuncungGenerating,
+        kuncungError: modal.kuncungError,
+        kuncungStatusMsg: modal.kuncungStatusMsg,
+        kuncungData: modal.kuncungData,
+        kuncungBug: modal.kuncungBug,
+        kuncungWorker: modal.kuncungWorker,
+        kuncungProtocol: modal.kuncungProtocol,
+        kuncungMode: modal.kuncungMode,
+        kuncungCountry: modal.kuncungCountry,
+        kuncungPath: modal.kuncungPath,
+        kuncungOutput: modal.kuncungOutput,
+        errorLogsOpen: modal.errorLogsOpen,
+        errorLogsLoading: modal.errorLogsLoading,
+        errorLogs: modal.errorLogs,
       };
       render();
     });
@@ -12595,49 +12629,77 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       }
     });
 
+    const invokeWithTimeout = <T>(
+      promise: Promise<T>,
+      timeoutMs: number,
+      timeoutMsg: string
+    ): Promise<T> =>
+      Promise.race([
+        promise,
+        new Promise<T>((_, reject) =>
+          window.setTimeout(() => reject(new Error(timeoutMsg)), timeoutMs)
+        ),
+      ]);
+
     const syncKuncungPreset = async () => {
       const cur = modal;
       if (cur.kind !== "proxy-pool" || cur.kuncungLoading) return;
       cur.kuncungOpen = true;
       cur.kuncungLoading = true;
       cur.kuncungError = undefined;
+      cur.kuncungStatusMsg = undefined;
       render();
       try {
-        const data = await invoke<KuncungPresetData>("fetch_kuncung_preset");
-        if (modal === cur) {
-          cur.kuncungData = data;
-          cur.kuncungMode = cur.kuncungMode || data.modes[0] || "normal";
-          cur.kuncungProtocol = cur.kuncungProtocol || data.protocols[0] || "vless";
-          if (!cur.kuncungBug || !data.bugs.includes(cur.kuncungBug)) {
-            cur.kuncungBug = data.bugs[0] || "";
-          }
-          if (!cur.kuncungWorker || !data.workers.includes(cur.kuncungWorker)) {
-            cur.kuncungWorker = data.workers[0] || "";
-          }
-          if (cur.kuncungCountry === undefined) {
-            const hasSg = data.countries.some((c) => c.code === "SG");
-            const hasUs = data.countries.some((c) => c.code === "US");
-            cur.kuncungCountry = hasSg ? "SG" : hasUs ? "US" : "";
-          }
-          const poolForCountry = cur.kuncungCountry
-            ? data.ipEntries.filter((e) => e.country === cur.kuncungCountry)
-            : data.ipEntries;
-          const ipPool = poolForCountry.length > 0 ? poolForCountry : data.ipEntries;
-          if (!cur.kuncungPath && ipPool.length > 0) {
-            const first = ipPool[0];
-            cur.kuncungPath = `/${first.ip}:${first.port}`;
-          }
+        const data = await invokeWithTimeout(
+          invoke<KuncungPresetData>("fetch_kuncung_preset"),
+          28_000,
+          t("Sinkronisasi preset timeout (>28 detik). Periksa koneksi internet Anda.")
+        );
+        cur.kuncungData = data;
+        cur.kuncungMode = cur.kuncungMode || data.modes[0] || "normal";
+        cur.kuncungProtocol = cur.kuncungProtocol || data.protocols[0] || "vless";
+        if (!cur.kuncungBug || !data.bugs.includes(cur.kuncungBug)) {
+          cur.kuncungBug = data.bugs[0] || "";
         }
+        if (!cur.kuncungWorker || !data.workers.includes(cur.kuncungWorker)) {
+          cur.kuncungWorker = data.workers[0] || "";
+        }
+        if (cur.kuncungCountry === undefined) {
+          const hasSg = data.countries.some((c) => c.code === "SG");
+          const hasUs = data.countries.some((c) => c.code === "US");
+          cur.kuncungCountry = hasSg ? "SG" : hasUs ? "US" : "";
+        }
+        const poolForCountry = cur.kuncungCountry
+          ? data.ipEntries.filter((e) => e.country === cur.kuncungCountry)
+          : data.ipEntries;
+        const ipPool = poolForCountry.length > 0 ? poolForCountry : data.ipEntries;
+        if (!cur.kuncungPath && ipPool.length > 0) {
+          const first = ipPool[0];
+          cur.kuncungPath = `/${first.ip}:${first.port}`;
+        }
+        const timeStr = new Date(data.fetchedAtMs || Date.now()).toLocaleTimeString();
+        cur.kuncungStatusMsg = t(
+          "Sinkronisasi berhasil: {0} server ({1} negara) · {2}",
+          data.totalIps,
+          data.countries.length,
+          timeStr
+        );
       } catch (err) {
-        if (modal === cur) {
-          cur.kuncungError = String(err);
-          cur.errorLogs = await invoke<ProxyErrorLogEntry[]>("get_proxy_error_logs").catch(
-            () => cur.errorLogs ?? []
-          );
-        }
+        const errText = err instanceof Error ? err.message : String(err);
+        cur.kuncungOpen = true;
+        cur.kuncungStatusMsg = undefined;
+        cur.kuncungError = t("Gagal menyinkronkan preset: {0}", errText);
+        void invoke("log_proxy_error", {
+          stage: "kuncung_sync_ui",
+          message: errText,
+          detail: null,
+        }).catch(() => {});
+        cur.errorLogs = await invoke<ProxyErrorLogEntry[]>("get_proxy_error_logs").catch(
+          () => cur.errorLogs ?? []
+        );
       } finally {
+        cur.kuncungLoading = false;
         if (modal === cur) {
-          cur.kuncungLoading = false;
           render();
         }
       }
@@ -12717,28 +12779,37 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (cur.kind !== "proxy-pool" || cur.kuncungGenerating) return;
       cur.kuncungGenerating = true;
       cur.kuncungError = undefined;
+      cur.kuncungStatusMsg = undefined;
       render();
       try {
-        const uri = await invoke<string>("generate_kuncung_proxy", {
-          domain: cur.kuncungBug ?? "",
-          host: cur.kuncungWorker ?? "",
-          path: cur.kuncungPath ?? "",
-          protocol: cur.kuncungProtocol ?? "vless",
-          mode: cur.kuncungMode ?? "normal",
-        });
-        if (modal === cur) {
-          cur.kuncungOutput = uri;
-        }
+        const uri = await invokeWithTimeout(
+          invoke<string>("generate_kuncung_proxy", {
+            domain: cur.kuncungBug ?? "",
+            host: cur.kuncungWorker ?? "",
+            path: cur.kuncungPath ?? "",
+            protocol: cur.kuncungProtocol ?? "vless",
+            mode: cur.kuncungMode ?? "normal",
+          }),
+          24_000,
+          t("Generate URI timeout (>24 detik). Periksa koneksi internet Anda.")
+        );
+        cur.kuncungOutput = uri;
+        cur.kuncungStatusMsg = t("URI proxy berhasil dibuat.");
       } catch (err) {
-        if (modal === cur) {
-          cur.kuncungError = String(err);
-          cur.errorLogs = await invoke<ProxyErrorLogEntry[]>("get_proxy_error_logs").catch(
-            () => cur.errorLogs ?? []
-          );
-        }
+        const errText = err instanceof Error ? err.message : String(err);
+        cur.kuncungStatusMsg = undefined;
+        cur.kuncungError = errText;
+        void invoke("log_proxy_error", {
+          stage: "kuncung_generate_ui",
+          message: errText,
+          detail: null,
+        }).catch(() => {});
+        cur.errorLogs = await invoke<ProxyErrorLogEntry[]>("get_proxy_error_logs").catch(
+          () => cur.errorLogs ?? []
+        );
       } finally {
+        cur.kuncungGenerating = false;
         if (modal === cur) {
-          cur.kuncungGenerating = false;
           render();
         }
       }

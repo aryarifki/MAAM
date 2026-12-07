@@ -1,5 +1,6 @@
 use serde::Serialize;
 use std::collections::{HashMap, VecDeque};
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -92,12 +93,105 @@ pub fn clear_proxy_error_logs() {
   }
 }
 
-fn build_http_client() -> Result<reqwest::Client, String> {
-  reqwest::Client::builder()
-    .timeout(Duration::from_secs(15))
-    .user_agent(BROWSER_USER_AGENT)
+fn build_http_client(resolve_override: Option<(&str, IpAddr, u16)>) -> Result<reqwest::Client, String> {
+  let mut builder = reqwest::Client::builder()
+    .connect_timeout(Duration::from_secs(8))
+    .read_timeout(Duration::from_secs(12))
+    .timeout(Duration::from_secs(18))
+    .no_proxy()
+    .user_agent(BROWSER_USER_AGENT);
+  if let Some((host, ip, port)) = resolve_override {
+    builder = builder.resolve(host, SocketAddr::new(ip, port));
+  }
+  builder
     .build()
     .map_err(|e| format!("Gagal membuat HTTP client: {e}"))
+}
+
+async fn resolve_host_via_doh_ip(host: &str) -> Option<IpAddr> {
+  let client = reqwest::Client::builder()
+    .connect_timeout(Duration::from_secs(4))
+    .timeout(Duration::from_secs(6))
+    .no_proxy()
+    .user_agent(BROWSER_USER_AGENT)
+    .build()
+    .ok()?;
+  for doh_url in [
+    format!("https://1.1.1.1/dns-query?name={host}&type=A"),
+    format!("https://8.8.8.8/resolve?name={host}&type=A"),
+  ] {
+    let Ok(Ok(resp)) = tokio::time::timeout(
+      Duration::from_secs(6),
+      client.get(&doh_url).header("Accept", "application/dns-json").send(),
+    )
+    .await
+    else {
+      continue;
+    };
+    if !resp.status().is_success() {
+      continue;
+    }
+    let Ok(val) = resp.json::<serde_json::Value>().await else {
+      continue;
+    };
+    if let Some(answers) = val.get("Answer").and_then(|v| v.as_array()) {
+      for ans in answers {
+        if ans.get("type").and_then(|t| t.as_u64()) == Some(1) {
+          if let Some(data) = ans.get("data").and_then(|d| d.as_str()) {
+            if let Ok(ip) = data.trim().parse::<IpAddr>() {
+              return Some(ip);
+            }
+          }
+        }
+      }
+    }
+  }
+  None
+}
+
+async fn send_and_read_text(client: &reqwest::Client, url: &str) -> Result<String, String> {
+  let send_fut = client.get(url).send();
+  let resp = tokio::time::timeout(Duration::from_secs(18), send_fut)
+    .await
+    .map_err(|_| format!("Timeout menghubungi {url}"))?
+    .map_err(|e| format!("Gagal terhubung ke {url}: {e}"))?;
+  let status = resp.status();
+  if !status.is_success() {
+    return Err(format!("Server {url} mengembalikan HTTP {status}"));
+  }
+  tokio::time::timeout(Duration::from_secs(15), resp.text())
+    .await
+    .map_err(|_| format!("Timeout membaca respons {url}"))?
+    .map_err(|e| format!("Gagal membaca respons {url}: {e}"))
+}
+
+async fn http_get_text(url: &str, stage: &str) -> Result<String, String> {
+  let client = match build_http_client(None) {
+    Ok(c) => c,
+    Err(e) => {
+      record_proxy_error(stage, &e, None);
+      return Err(e);
+    }
+  };
+  match send_and_read_text(&client, url).await {
+    Ok(text) => Ok(text),
+    Err(first_err) => {
+      if let Ok(parsed) = url::Url::parse(url) {
+        if let Some(host) = parsed.host_str() {
+          let port = parsed.port_or_known_default().unwrap_or(443);
+          if let Some(ip) = resolve_host_via_doh_ip(host).await {
+            if let Ok(doh_client) = build_http_client(Some((host, ip, port))) {
+              if let Ok(text) = send_and_read_text(&doh_client, url).await {
+                return Ok(text);
+              }
+            }
+          }
+        }
+      }
+      record_proxy_error(stage, &first_err, Some(url.to_string()));
+      Err(first_err)
+    }
+  }
 }
 
 fn extract_select_block<'a>(html: &'a str, select_id: &str) -> Option<&'a str> {
@@ -210,38 +304,18 @@ fn extract_output_div(html: &str) -> Option<String> {
 }
 
 pub async fn fetch_kuncung_preset() -> Result<KuncungPresetData, String> {
-  let client = match build_http_client() {
-    Ok(c) => c,
-    Err(e) => {
-      record_proxy_error("kuncung_client", &e, None);
-      return Err(e);
+  match tokio::time::timeout(Duration::from_secs(30), fetch_kuncung_preset_inner()).await {
+    Ok(res) => res,
+    Err(_) => {
+      let msg = "Sinkronisasi preset kuncung.pages.dev timeout (>30 detik)".to_string();
+      record_proxy_error("kuncung_timeout", &msg, None);
+      Err(msg)
     }
-  };
-
-  let resp = match client.get(KUNCUNG_BASE_URL).send().await {
-    Ok(r) => r,
-    Err(e) => {
-      let msg = format!("Gagal terhubung ke {KUNCUNG_BASE_URL}: {e}");
-      record_proxy_error("kuncung_fetch_html", &msg, Some(e.to_string()));
-      return Err(msg);
-    }
-  };
-
-  let status = resp.status();
-  if !status.is_success() {
-    let msg = format!("Server {KUNCUNG_BASE_URL} mengembalikan HTTP {status}");
-    record_proxy_error("kuncung_fetch_html", &msg, None);
-    return Err(msg);
   }
+}
 
-  let html = match resp.text().await {
-    Ok(t) => t,
-    Err(e) => {
-      let msg = format!("Gagal membaca respons HTML {KUNCUNG_BASE_URL}: {e}");
-      record_proxy_error("kuncung_read_html", &msg, Some(e.to_string()));
-      return Err(msg);
-    }
-  };
+async fn fetch_kuncung_preset_inner() -> Result<KuncungPresetData, String> {
+  let html = http_get_text(KUNCUNG_BASE_URL, "kuncung_fetch_html").await?;
 
   let bugs = extract_select_option_values(&html, "bugList");
   let workers = extract_select_option_values(&html, "hostSNIList");
@@ -273,63 +347,41 @@ pub async fn fetch_kuncung_preset() -> Result<KuncungPresetData, String> {
   let mut sampled_counts: HashMap<String, usize> = HashMap::new();
   let mut total_ips = 0usize;
 
-  match client.get(&ip_list_url).send().await {
-    Ok(r) if r.status().is_success() => match r.text().await {
-      Ok(csv) => {
-        for line in csv.lines() {
-          let trimmed = line.trim();
-          if trimmed.is_empty() {
-            continue;
+  match http_get_text(&ip_list_url, "kuncung_fetch_ips").await {
+    Ok(csv) => {
+      for line in csv.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+          continue;
+        }
+        let parts: Vec<&str> = trimmed.split(',').collect();
+        if parts.len() >= 2 {
+          total_ips += 1;
+          let cc = parts
+            .get(2)
+            .map(|s| s.trim().to_ascii_uppercase())
+            .unwrap_or_default();
+          if !cc.is_empty() {
+            *country_counts.entry(cc.clone()).or_insert(0) += 1;
           }
-          let parts: Vec<&str> = trimmed.split(',').collect();
-          if parts.len() >= 2 {
-            total_ips += 1;
-            let cc = parts
-              .get(2)
-              .map(|s| s.trim().to_ascii_uppercase())
-              .unwrap_or_default();
-            if !cc.is_empty() {
-              *country_counts.entry(cc.clone()).or_insert(0) += 1;
-            }
-            let cap = match cc.as_str() {
-              "SG" | "US" => 100,
-              _ => 35,
-            };
-            let cur_sampled = sampled_counts.get(&cc).copied().unwrap_or(0);
-            if cur_sampled < cap && ip_entries.len() < 1500 {
-              sampled_counts.insert(cc.clone(), cur_sampled + 1);
-              ip_entries.push(KuncungIpEntry {
-                ip: parts[0].trim().to_string(),
-                port: parts[1].trim().to_string(),
-                country: cc,
-                isp: parts.get(3).map(|s| s.trim()).unwrap_or("").to_string(),
-              });
-            }
+          let cap = match cc.as_str() {
+            "SG" | "US" => 100,
+            _ => 35,
+          };
+          let cur_sampled = sampled_counts.get(&cc).copied().unwrap_or(0);
+          if cur_sampled < cap && ip_entries.len() < 1500 {
+            sampled_counts.insert(cc.clone(), cur_sampled + 1);
+            ip_entries.push(KuncungIpEntry {
+              ip: parts[0].trim().to_string(),
+              port: parts[1].trim().to_string(),
+              country: cc,
+              isp: parts.get(3).map(|s| s.trim()).unwrap_or("").to_string(),
+            });
           }
         }
       }
-      Err(e) => {
-        record_proxy_error(
-          "kuncung_read_ips",
-          format!("Gagal membaca daftar IP:PORT dari {ip_list_url}: {e}"),
-          Some(e.to_string()),
-        );
-      }
-    },
-    Ok(r) => {
-      record_proxy_error(
-        "kuncung_fetch_ips",
-        format!("Daftar IP:PORT {ip_list_url} mengembalikan HTTP {}", r.status()),
-        None,
-      );
     }
-    Err(e) => {
-      record_proxy_error(
-        "kuncung_fetch_ips",
-        format!("Gagal mengambil daftar IP:PORT dari {ip_list_url}: {e}"),
-        Some(e.to_string()),
-      );
-    }
+    Err(_) => {}
   }
 
   let mut countries: Vec<KuncungCountryCount> = country_counts
@@ -379,48 +431,23 @@ pub async fn generate_kuncung_proxy(
   };
 
   let endpoint = format!("{KUNCUNG_BASE_URL}/api{normalized_path}");
-  let client = match build_http_client() {
-    Ok(c) => c,
-    Err(e) => {
-      record_proxy_error("kuncung_client", &e, None);
-      return Err(e);
-    }
-  };
-
-  let resp = match client
-    .get(&endpoint)
-    .query(&[
+  let full_url = url::Url::parse_with_params(
+    &endpoint,
+    &[
       ("domain", clean_domain),
       ("host", clean_host),
       ("type", protocol.trim()),
       ("mode", mode.trim()),
-    ])
-    .send()
-    .await
-  {
-    Ok(r) => r,
-    Err(e) => {
-      let msg = format!("Gagal memanggil generator kuncung.pages.dev: {e}");
-      record_proxy_error("kuncung_generate_http", &msg, Some(endpoint));
-      return Err(msg);
-    }
-  };
+    ],
+  )
+  .map(|u| u.to_string())
+  .map_err(|e| {
+    let msg = format!("URL generator tidak valid: {e}");
+    record_proxy_error("kuncung_generate_url", &msg, Some(endpoint.clone()));
+    msg
+  })?;
 
-  let status = resp.status();
-  if !status.is_success() {
-    let msg = format!("Endpoint generator kuncung.pages.dev mengembalikan HTTP {status}");
-    record_proxy_error("kuncung_generate_http", &msg, Some(endpoint));
-    return Err(msg);
-  }
-
-  let html = match resp.text().await {
-    Ok(t) => t,
-    Err(e) => {
-      let msg = format!("Gagal membaca hasil generator kuncung.pages.dev: {e}");
-      record_proxy_error("kuncung_generate_read", &msg, Some(e.to_string()));
-      return Err(msg);
-    }
-  };
+  let html = http_get_text(&full_url, "kuncung_generate_http").await?;
 
   match extract_output_div(&html) {
     Some(uri) => Ok(uri),

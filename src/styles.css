@@ -10670,3 +10670,13 @@ body.wx-col-resizing * {
   height: auto;
   border-radius: 6px;
 }
+
+.kuncung-status-ok {
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid var(--online);
+  color: var(--online);
+  font-size: 12px;
+  font-weight: 500;
+}

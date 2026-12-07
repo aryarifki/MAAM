@@ -1104,4 +1104,9 @@ export const english = {
   "Semua Negara ({0})": "All Countries ({0})",
   "Negara / Server ({0})": "Country / Server ({0})",
   "Pakai di Proxy Pool": "Use in Proxy Pool",
+  "Sinkronisasi preset timeout (>28 detik). Periksa koneksi internet Anda.": "Preset sync timed out (>28s). Please check your internet connection.",
+  "Sinkronisasi berhasil: {0} server ({1} negara) · {2}": "Sync succeeded: {0} servers ({1} countries) · {2}",
+  "Gagal menyinkronkan preset: {0}": "Preset sync failed: {0}",
+  "Generate URI timeout (>24 detik). Periksa koneksi internet Anda.": "URI generation timed out (>24s). Please check your internet connection.",
+  "URI proxy berhasil dibuat.": "Proxy URI generated successfully.",
 } as const;
