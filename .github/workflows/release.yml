@@ -107,27 +107,6 @@ jobs:
           workspaces: ./src-tauri -> target
       - run: npm ci
       - run: npm run tauri -- android init --ci --skip-targets-install
-      - name: Bundle sing-box ARM64 native binary
-        run: |
-          sb_ver="1.11.15"
-          sb_tgz="$RUNNER_TEMP/sing-box-${sb_ver}-android-arm64.tar.gz"
-          sb_dir="$RUNNER_TEMP/sing-box-${sb_ver}"
-          curl -fSL --retry 3 --max-time 60 \
-            "https://github.com/SagerNet/sing-box/releases/download/v${sb_ver}/sing-box-${sb_ver}-android-arm64.tar.gz" \
-            -o "$sb_tgz"
-          mkdir -p "$sb_dir"
-          tar -xzf "$sb_tgz" -C "$sb_dir"
-          sb_bin=$(find "$sb_dir" -type f -name 'sing-box' | head -n 1)
-          if [ -z "$sb_bin" ]; then
-            echo "sing-box binary not found inside archive" >&2
-            exit 1
-          fi
-          jni_dir="src-tauri/gen/android/app/src/main/jniLibs/arm64-v8a"
-          mkdir -p "$jni_dir"
-          cp "$sb_bin" "$jni_dir/libsingbox.so"
-          chmod 755 "$jni_dir/libsingbox.so"
-          file "$jni_dir/libsingbox.so"
-          ls -lh "$jni_dir/libsingbox.so"
       - name: Build APK (ARM64 release binary)
         run: |
           ok=0

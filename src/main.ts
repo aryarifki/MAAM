@@ -182,39 +182,6 @@ async function refreshProxyHealth(providerId: ProviderId): Promise<void> {
 
 const ICON_PROXY_STATUS = `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M2.3 8h11.4"/><path d="M8 2a8.6 8.6 0 0 1 2.4 6A8.6 8.6 0 0 1 8 14a8.6 8.6 0 0 1-2.4-6A8.6 8.6 0 0 1 8 2z"/></svg>`;
 
-type KuncungIpEntry = {
-  ip: string;
-  port: string;
-  country: string;
-  isp: string;
-};
-
-type KuncungCountryCount = {
-  code: string;
-  count: number;
-};
-
-type KuncungPresetData = {
-  sourceUrl: string;
-  ipListUrl: string;
-  bugs: string[];
-  workers: string[];
-  protocols: string[];
-  modes: string[];
-  ipEntries: KuncungIpEntry[];
-  countries: KuncungCountryCount[];
-  totalIps: number;
-  donationQrUrl?: string | null;
-  fetchedAtMs: number;
-};
-
-type ProxyErrorLogEntry = {
-  timestampMs: number;
-  stage: string;
-  message: string;
-  detail?: string | null;
-};
-
 type ModalMode =
   | { kind: "none" }
   | ({ kind: "add"; providerId: ProviderId } & AccountDraft)
@@ -247,22 +214,6 @@ type ModalMode =
       relaySaving?: boolean;
       relayError?: string;
       relaySavedMsg?: string;
-      kuncungOpen?: boolean;
-      kuncungLoading?: boolean;
-      kuncungGenerating?: boolean;
-      kuncungError?: string;
-      kuncungStatusMsg?: string;
-      kuncungData?: KuncungPresetData | null;
-      kuncungBug?: string;
-      kuncungWorker?: string;
-      kuncungProtocol?: string;
-      kuncungMode?: string;
-      kuncungCountry?: string;
-      kuncungPath?: string;
-      kuncungOutput?: string;
-      errorLogsOpen?: boolean;
-      errorLogsLoading?: boolean;
-      errorLogs?: ProxyErrorLogEntry[];
     }
   | {
       kind: "group";
@@ -5685,8 +5636,8 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const editing = Boolean(ppModal.poolId);
     const poolAccounts = state.accounts;
     const providerMap = new Map(state.providers.map((p) => [p.id, localizeProviderShortName(p)]));
-    const supportsSingbox = platform !== "ios";
-    const activeTab: "sub" | "manual" = supportsSingbox ? ppModal.sourceTab : "manual";
+    const isDesktop = !isMobilePlatform(platform);
+    const activeTab: "sub" | "manual" = isDesktop ? ppModal.sourceTab : "manual";
     const testTargetProviderId = resolveProxyPoolTestProviderId(
       ppModal.selectedAccounts,
       provider.id,
@@ -5753,7 +5704,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <div class="modal-card proxy-pool-modal">
           <div class="modal-title">${tHtml("路由器代理池（多对多绑定）")}</div>
           ${
-            supportsSingbox
+            isDesktop
               ? `
                 <div class="relay-proxy-card">
                   <div class="relay-proxy-head">
@@ -5826,7 +5777,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               <div class="pool-source-box">
                 <div class="pool-source-header">
                   ${
-                    supportsSingbox
+                    isDesktop
                       ? `
                         <div class="pool-source-tabs" role="tablist">
                           <button class="pool-source-tab ${activeTab === "sub" ? "active" : ""}" data-pool-source-tab="sub" type="button" role="tab" aria-selected="${activeTab === "sub"}" ${busyPool ? "disabled" : ""}>${tHtml("订阅节点")} <span>(${enabledSubCount})</span></button>
@@ -5969,150 +5920,6 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             </div>
           </div>
           ${ppModal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(ppModal.error))}</div>` : ""}
-          <div class="kuncung-preset-box">
-            <div class="kuncung-preset-header">
-              <span class="modal-desc" style="margin:0;font-weight:600;">${tHtml("Preset Live kuncung.pages.dev (MR44J Rotate Proxy)")}</span>
-              <div style="display:flex;gap:6px;">
-                <button id="kuncung-sync-btn" class="btn mini-test-btn" type="button" ${ppModal.kuncungLoading || busyPool ? "disabled" : ""}>${ppModal.kuncungLoading ? tHtml("Menyinkronkan...") : tHtml("Sinkronkan Preset")}</button>
-                <button id="kuncung-toggle-btn" class="btn mini-test-btn" type="button">${ppModal.kuncungOpen ? tHtml("Tutup") : tHtml("Buka")}</button>
-              </div>
-            </div>
-            ${
-              ppModal.kuncungOpen
-                ? `
-                  <div class="kuncung-preset-body">
-                    <div class="modal-hint" style="margin:0;">
-                      ${tHtml("Preset default SG & US untuk bypass region Muse/AI, atau pilih negara mana saja secara realtime. Android menjalankan VLESS/Trojan langsung secara native di dalam aplikasi.")}
-                    </div>
-                    ${ppModal.kuncungStatusMsg ? `<div class="kuncung-status-ok" role="status">${escapeHtml(ppModal.kuncungStatusMsg)}</div>` : ""}
-                    ${ppModal.kuncungError ? `<div class="update-error-box" role="alert">${escapeHtml(ppModal.kuncungError)}</div>` : ""}
-                    ${
-                      ppModal.kuncungData
-                        ? `
-                          <div class="preset-chips" style="margin:2px 0 4px;">
-                            <button class="preset-chip ${ppModal.kuncungCountry === "SG" ? "active" : ""}" data-kuncung-quick-country="SG" type="button" ${ppModal.kuncungGenerating ? "disabled" : ""}>${tHtml("Preset SG (Singapore)")}</button>
-                            <button class="preset-chip ${ppModal.kuncungCountry === "US" ? "active" : ""}" data-kuncung-quick-country="US" type="button" ${ppModal.kuncungGenerating ? "disabled" : ""}>${tHtml("Preset US (Amerika)")}</button>
-                            <button class="preset-chip ${!ppModal.kuncungCountry ? "active" : ""}" data-kuncung-quick-country="" type="button" ${ppModal.kuncungGenerating ? "disabled" : ""}>${tHtml("Semua Negara ({0})", ppModal.kuncungData.totalIps)}</button>
-                          </div>
-                          <div class="kuncung-grid">
-                            <div>
-                              <label class="modal-desc" for="kuncung-country-select">${tHtml("Negara / Server ({0})", ppModal.kuncungData.countries.length)}</label>
-                              <select id="kuncung-country-select" class="modal-input modal-select" ${ppModal.kuncungGenerating ? "disabled" : ""}>
-                                <option value="" ${!ppModal.kuncungCountry ? "selected" : ""}>${tHtml("Semua Negara ({0})", ppModal.kuncungData.totalIps)}</option>
-                                ${ppModal.kuncungData.countries
-                                  .map((c) => `<option value="${escapeHtml(c.code)}" ${ppModal.kuncungCountry === c.code ? "selected" : ""}>${escapeHtml(c.code)} (${c.count})</option>`)
-                                  .join("")}
-                              </select>
-                            </div>
-                            <div>
-                              <label class="modal-desc" for="kuncung-mode-select">${tHtml("Mode")}</label>
-                              <select id="kuncung-mode-select" class="modal-input modal-select" ${ppModal.kuncungGenerating ? "disabled" : ""}>
-                                ${ppModal.kuncungData.modes
-                                  .map((m) => `<option value="${escapeHtml(m)}" ${ppModal.kuncungMode === m ? "selected" : ""}>${escapeHtml(m.toUpperCase())}</option>`)
-                                  .join("")}
-                              </select>
-                            </div>
-                            <div>
-                              <label class="modal-desc" for="kuncung-protocol-select">${tHtml("Protokol")}</label>
-                              <select id="kuncung-protocol-select" class="modal-input modal-select" ${ppModal.kuncungGenerating ? "disabled" : ""}>
-                                ${ppModal.kuncungData.protocols
-                                  .map((p) => `<option value="${escapeHtml(p)}" ${ppModal.kuncungProtocol === p ? "selected" : ""}>${escapeHtml(p.toUpperCase())}</option>`)
-                                  .join("")}
-                              </select>
-                            </div>
-                            <div>
-                              <label class="modal-desc" for="kuncung-bug-select">${tHtml("Domain Bug ({0})", ppModal.kuncungData.bugs.length)}</label>
-                              <select id="kuncung-bug-select" class="modal-input modal-select" ${ppModal.kuncungGenerating ? "disabled" : ""}>
-                                ${ppModal.kuncungData.bugs
-                                  .map((b) => `<option value="${escapeHtml(b)}" ${ppModal.kuncungBug === b ? "selected" : ""}>${escapeHtml(b)}</option>`)
-                                  .join("")}
-                              </select>
-                            </div>
-                            <div>
-                              <label class="modal-desc" for="kuncung-worker-select">${tHtml("Worker ({0})", ppModal.kuncungData.workers.length)}</label>
-                              <select id="kuncung-worker-select" class="modal-input modal-select" ${ppModal.kuncungGenerating ? "disabled" : ""}>
-                                ${ppModal.kuncungData.workers
-                                  .map((w) => `<option value="${escapeHtml(w)}" ${ppModal.kuncungWorker === w ? "selected" : ""}>${escapeHtml(w)}</option>`)
-                                  .join("")}
-                              </select>
-                            </div>
-                          </div>
-                          <div class="sync-inline-row">
-                            <input id="kuncung-path-input" class="modal-input" maxlength="128" placeholder="/1.1.1.1:443" value="${escapeHtml(ppModal.kuncungPath ?? "")}" ${ppModal.kuncungGenerating ? "disabled" : ""} />
-                            <button id="kuncung-random-ip-btn" class="btn mini-test-btn" type="button" ${ppModal.kuncungData.ipEntries.length === 0 || ppModal.kuncungGenerating ? "disabled" : ""}>${tHtml("Acak IP ({0})", ppModal.kuncungCountry ? ppModal.kuncungData.ipEntries.filter((e) => e.country === ppModal.kuncungCountry).length : ppModal.kuncungData.totalIps)}</button>
-                            <button id="kuncung-generate-btn" class="btn primary mini-test-btn" type="button" ${ppModal.kuncungGenerating ? "disabled" : ""}>${ppModal.kuncungGenerating ? tHtml("Membuat...") : tHtml("Generate URI")}</button>
-                          </div>
-                          ${
-                            ppModal.kuncungOutput
-                              ? `
-                                <div class="kuncung-output-box">${escapeHtml(ppModal.kuncungOutput)}</div>
-                                <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                                  <button id="kuncung-copy-uri-btn" class="btn mini-test-btn" type="button">${tHtml("Salin URI")}</button>
-                                  ${supportsSingbox ? `<button id="kuncung-use-sub-btn" class="btn primary mini-test-btn" type="button">${tHtml("Pakai di Proxy Pool")}</button>` : ""}
-                                </div>
-                              `
-                              : ""
-                          }
-                          ${
-                            ppModal.kuncungData.donationQrUrl
-                              ? `
-                                <div class="kuncung-donation-card">
-                                  <div class="kuncung-donation-title">${tHtml("Dukung Penyedia Proxy (QRIS Donasi)")}</div>
-                                  <div class="modal-hint" style="margin:0;">${tHtml("Scan QRIS berikut untuk mendukung penyedia MR44J Rotate Proxy (kuncung.pages.dev).")}</div>
-                                  <div class="kuncung-donation-qr">
-                                    <img src="${escapeHtml(ppModal.kuncungData.donationQrUrl)}" alt="${tHtml("QRIS Donasi")}" />
-                                  </div>
-                                  <button id="kuncung-open-qris-btn" class="btn mini-test-btn" data-qris-url="${escapeHtml(ppModal.kuncungData.donationQrUrl)}" type="button">${tHtml("Buka Gambar QRIS")}</button>
-                                </div>
-                              `
-                              : ""
-                          }
-                        `
-                        : `<div class="modal-hint">${tHtml("Klik \"Sinkronkan Preset\" untuk memuat daftar bug, worker, dan IP:PORT terbaru dari kuncung.pages.dev.")}</div>`
-                    }
-                  </div>
-                `
-                : ""
-            }
-          </div>
-          <div class="proxy-error-log-box">
-            <div class="proxy-error-log-header">
-              <span class="modal-desc" style="margin:0;font-weight:600;">${tHtml("Log Error Proxy ({0})", (ppModal.errorLogs ?? []).length)}</span>
-              <div style="display:flex;gap:6px;">
-                <button id="proxy-error-log-refresh-btn" class="btn mini-test-btn" type="button" ${ppModal.errorLogsLoading ? "disabled" : ""}>${tHtml("Muat Ulang")}</button>
-                <button id="proxy-error-log-copy-btn" class="btn mini-test-btn" type="button" ${(ppModal.errorLogs ?? []).length === 0 ? "disabled" : ""}>${tHtml("Salin Log")}</button>
-                <button id="proxy-error-log-clear-btn" class="btn mini-test-btn" type="button" ${(ppModal.errorLogs ?? []).length === 0 ? "disabled" : ""}>${tHtml("Bersihkan")}</button>
-                <button id="proxy-error-log-toggle-btn" class="btn mini-test-btn" type="button">${ppModal.errorLogsOpen ? tHtml("Tutup") : tHtml("Lihat")}</button>
-              </div>
-            </div>
-            ${
-              ppModal.errorLogsOpen
-                ? `
-                  <div class="proxy-error-log-list">
-                    ${
-                      (ppModal.errorLogs ?? []).length === 0
-                        ? `<div class="modal-hint">${tHtml("Belum ada error proxy yang tercatat.")}</div>`
-                        : (ppModal.errorLogs ?? [])
-                            .map((entry) => {
-                              const timeStr = new Date(entry.timestampMs).toLocaleTimeString();
-                              return `
-                                <div class="proxy-error-log-item">
-                                  <div class="proxy-error-log-meta">
-                                    <span>[${escapeHtml(entry.stage)}]</span>
-                                    <span>${escapeHtml(timeStr)}</span>
-                                  </div>
-                                  <div>${escapeHtml(entry.message)}</div>
-                                  ${entry.detail ? `<div style="opacity:0.8;margin-top:2px;word-break:break-all;">${escapeHtml(entry.detail)}</div>` : ""}
-                                </div>
-                              `;
-                            })
-                            .join("")
-                    }
-                  </div>
-                `
-                : ""
-            }
-          </div>
           <div class="modal-footer">
             ${editing ? `<button id="pool-delete-btn" class="btn danger-outline left-action" type="button" ${saving ? "disabled" : ""}>${tHtml("删除此池")}</button>` : ""}
             <button id="modal-cancel-btn" class="btn" type="button" ${saving ? "disabled" : ""}>${tHtml("取消")}</button>
@@ -12144,7 +11951,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
 
   const defaultProxyPoolSourceTab = (pool?: ProxyPool): "sub" | "manual" => {
-    if (state.platform === "ios") return "manual";
+    if (isMobilePlatform(state.platform)) return "manual";
     if (!pool) return "sub";
     const hasSub =
       (pool.subscriptionNodes?.length ?? 0) > 0 || Boolean(pool.subscriptionUrl?.trim());
@@ -12161,7 +11968,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           .map((a) => ({ providerId: a.providerId, uuid: a.uuid }))
       : [];
     const relayCfg = state.settings.relayProxy;
-    const initialLogs = await invoke<ProxyErrorLogEntry[]>("get_proxy_error_logs").catch(() => []);
     await setModal({
       kind: "proxy-pool",
       poolId: firstPool ? firstPool.id : null,
@@ -12179,10 +11985,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       relayNodeIdDraft: relayCfg?.nodeId ?? "",
       relayManualUrlDraft: relayCfg?.manualUrl ?? "",
       relayBypassTunDraft: relayCfg?.bypassTun ?? true,
-      kuncungOpen: false,
-      kuncungData: null,
-      errorLogsOpen: false,
-      errorLogs: initialLogs,
     });
   };
 
@@ -12280,22 +12082,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           relayManualUrlDraft: modal.relayManualUrlDraft,
           relayBypassTunDraft: modal.relayBypassTunDraft,
           relaySavedMsg: modal.relaySavedMsg,
-          kuncungOpen: modal.kuncungOpen,
-          kuncungLoading: modal.kuncungLoading,
-          kuncungGenerating: modal.kuncungGenerating,
-          kuncungError: modal.kuncungError,
-          kuncungStatusMsg: modal.kuncungStatusMsg,
-          kuncungData: modal.kuncungData,
-          kuncungBug: modal.kuncungBug,
-          kuncungWorker: modal.kuncungWorker,
-          kuncungProtocol: modal.kuncungProtocol,
-          kuncungMode: modal.kuncungMode,
-          kuncungCountry: modal.kuncungCountry,
-          kuncungPath: modal.kuncungPath,
-          kuncungOutput: modal.kuncungOutput,
-          errorLogsOpen: modal.errorLogsOpen,
-          errorLogsLoading: modal.errorLogsLoading,
-          errorLogs: modal.errorLogs,
         };
         render();
       });
@@ -12321,22 +12107,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         relayManualUrlDraft: modal.relayManualUrlDraft,
         relayBypassTunDraft: modal.relayBypassTunDraft,
         relaySavedMsg: modal.relaySavedMsg,
-        kuncungOpen: modal.kuncungOpen,
-        kuncungLoading: modal.kuncungLoading,
-        kuncungGenerating: modal.kuncungGenerating,
-        kuncungError: modal.kuncungError,
-        kuncungStatusMsg: modal.kuncungStatusMsg,
-        kuncungData: modal.kuncungData,
-        kuncungBug: modal.kuncungBug,
-        kuncungWorker: modal.kuncungWorker,
-        kuncungProtocol: modal.kuncungProtocol,
-        kuncungMode: modal.kuncungMode,
-        kuncungCountry: modal.kuncungCountry,
-        kuncungPath: modal.kuncungPath,
-        kuncungOutput: modal.kuncungOutput,
-        errorLogsOpen: modal.errorLogsOpen,
-        errorLogsLoading: modal.errorLogsLoading,
-        errorLogs: modal.errorLogs,
       };
       render();
     });
@@ -12543,7 +12313,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     document.querySelector("#pool-test-btn")?.addEventListener("click", async () => {
       const cur = modal;
       if (cur.kind !== "proxy-pool" || cur.testing || cur.subFetching) return;
-      const targetTab: "sub" | "manual" = state.platform === "ios" ? "manual" : cur.sourceTab;
+      const targetTab: "sub" | "manual" = isMobilePlatform(state.platform) ? "manual" : cur.sourceTab;
       if (targetTab === "sub") {
         if (!cur.subNodes.some((n) => n.enabled)) {
           cur.subError = t("请先勾选至少 1 个订阅节点");
@@ -12607,14 +12377,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           }
         }
       } catch (err) {
-        void invoke("log_proxy_error", {
-          stage: targetTab === "sub" ? "proxy_pool_test_sub" : "proxy_pool_test_manual",
-          message: String(err),
-          detail: null,
-        }).catch(() => {});
-        const logs = await invoke<ProxyErrorLogEntry[]>("get_proxy_error_logs").catch(() => []);
         if (modal === cur) {
-          cur.errorLogs = logs;
           if (targetTab === "sub") {
             cur.subError = String(err);
           } else {
@@ -12626,287 +12389,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           cur.testing = false;
           render();
         }
-      }
-    });
-
-    const invokeWithTimeout = <T>(
-      promise: Promise<T>,
-      timeoutMs: number,
-      timeoutMsg: string
-    ): Promise<T> =>
-      Promise.race([
-        promise,
-        new Promise<T>((_, reject) =>
-          window.setTimeout(() => reject(new Error(timeoutMsg)), timeoutMs)
-        ),
-      ]);
-
-    const syncKuncungPreset = async () => {
-      const cur = modal;
-      if (cur.kind !== "proxy-pool" || cur.kuncungLoading) return;
-      cur.kuncungOpen = true;
-      cur.kuncungLoading = true;
-      cur.kuncungError = undefined;
-      cur.kuncungStatusMsg = undefined;
-      render();
-      try {
-        const data = await invokeWithTimeout(
-          invoke<KuncungPresetData>("fetch_kuncung_preset"),
-          28_000,
-          t("Sinkronisasi preset timeout (>28 detik). Periksa koneksi internet Anda.")
-        );
-        cur.kuncungData = data;
-        cur.kuncungMode = cur.kuncungMode || data.modes[0] || "normal";
-        cur.kuncungProtocol = cur.kuncungProtocol || data.protocols[0] || "vless";
-        if (!cur.kuncungBug || !data.bugs.includes(cur.kuncungBug)) {
-          cur.kuncungBug = data.bugs[0] || "";
-        }
-        if (!cur.kuncungWorker || !data.workers.includes(cur.kuncungWorker)) {
-          cur.kuncungWorker = data.workers[0] || "";
-        }
-        if (cur.kuncungCountry === undefined) {
-          const hasSg = data.countries.some((c) => c.code === "SG");
-          const hasUs = data.countries.some((c) => c.code === "US");
-          cur.kuncungCountry = hasSg ? "SG" : hasUs ? "US" : "";
-        }
-        const poolForCountry = cur.kuncungCountry
-          ? data.ipEntries.filter((e) => e.country === cur.kuncungCountry)
-          : data.ipEntries;
-        const ipPool = poolForCountry.length > 0 ? poolForCountry : data.ipEntries;
-        if (!cur.kuncungPath && ipPool.length > 0) {
-          const first = ipPool[0];
-          cur.kuncungPath = `/${first.ip}:${first.port}`;
-        }
-        const timeStr = new Date(data.fetchedAtMs || Date.now()).toLocaleTimeString();
-        cur.kuncungStatusMsg = t(
-          "Sinkronisasi berhasil: {0} server ({1} negara) · {2}",
-          data.totalIps,
-          data.countries.length,
-          timeStr
-        );
-      } catch (err) {
-        const errText = err instanceof Error ? err.message : String(err);
-        cur.kuncungOpen = true;
-        cur.kuncungStatusMsg = undefined;
-        cur.kuncungError = t("Gagal menyinkronkan preset: {0}", errText);
-        void invoke("log_proxy_error", {
-          stage: "kuncung_sync_ui",
-          message: errText,
-          detail: null,
-        }).catch(() => {});
-        cur.errorLogs = await invoke<ProxyErrorLogEntry[]>("get_proxy_error_logs").catch(
-          () => cur.errorLogs ?? []
-        );
-      } finally {
-        cur.kuncungLoading = false;
-        if (modal === cur) {
-          render();
-        }
-      }
-    };
-
-    document.querySelector("#kuncung-toggle-btn")?.addEventListener("click", () => {
-      if (modal.kind !== "proxy-pool") return;
-      modal.kuncungOpen = !modal.kuncungOpen;
-      if (modal.kuncungOpen && !modal.kuncungData && !modal.kuncungLoading) {
-        void syncKuncungPreset();
-        return;
-      }
-      render();
-    });
-
-    document.querySelector("#kuncung-sync-btn")?.addEventListener("click", () => {
-      void syncKuncungPreset();
-    });
-
-    const pickIpForCountry = (countryCode: string) => {
-      if (modal.kind !== "proxy-pool" || !modal.kuncungData?.ipEntries.length) return;
-      const filtered = countryCode
-        ? modal.kuncungData.ipEntries.filter((e) => e.country === countryCode)
-        : modal.kuncungData.ipEntries;
-      const pool = filtered.length > 0 ? filtered : modal.kuncungData.ipEntries;
-      const pick = pool[Math.floor(Math.random() * pool.length)];
-      modal.kuncungPath = `/${pick.ip}:${pick.port}`;
-    };
-
-    document.querySelectorAll<HTMLButtonElement>("[data-kuncung-quick-country]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        if (modal.kind !== "proxy-pool") return;
-        const cc = btn.dataset.kuncungQuickCountry ?? "";
-        modal.kuncungCountry = cc;
-        pickIpForCountry(cc);
-        render();
-      });
-    });
-
-    document.querySelector<HTMLSelectElement>("#kuncung-country-select")?.addEventListener("change", (ev) => {
-      if (modal.kind !== "proxy-pool") return;
-      const cc = (ev.currentTarget as HTMLSelectElement).value;
-      modal.kuncungCountry = cc;
-      pickIpForCountry(cc);
-      render();
-    });
-
-    document.querySelector<HTMLSelectElement>("#kuncung-mode-select")?.addEventListener("change", (ev) => {
-      if (modal.kind !== "proxy-pool") return;
-      modal.kuncungMode = (ev.currentTarget as HTMLSelectElement).value;
-    });
-    document.querySelector<HTMLSelectElement>("#kuncung-protocol-select")?.addEventListener("change", (ev) => {
-      if (modal.kind !== "proxy-pool") return;
-      modal.kuncungProtocol = (ev.currentTarget as HTMLSelectElement).value;
-    });
-    document.querySelector<HTMLSelectElement>("#kuncung-bug-select")?.addEventListener("change", (ev) => {
-      if (modal.kind !== "proxy-pool") return;
-      modal.kuncungBug = (ev.currentTarget as HTMLSelectElement).value;
-    });
-    document.querySelector<HTMLSelectElement>("#kuncung-worker-select")?.addEventListener("change", (ev) => {
-      if (modal.kind !== "proxy-pool") return;
-      modal.kuncungWorker = (ev.currentTarget as HTMLSelectElement).value;
-    });
-    document.querySelector<HTMLInputElement>("#kuncung-path-input")?.addEventListener("input", (ev) => {
-      if (modal.kind !== "proxy-pool") return;
-      modal.kuncungPath = (ev.currentTarget as HTMLInputElement).value;
-    });
-
-    document.querySelector("#kuncung-random-ip-btn")?.addEventListener("click", () => {
-      if (modal.kind !== "proxy-pool" || !modal.kuncungData?.ipEntries.length) return;
-      pickIpForCountry(modal.kuncungCountry ?? "");
-      render();
-    });
-
-    document.querySelector("#kuncung-generate-btn")?.addEventListener("click", async () => {
-      const cur = modal;
-      if (cur.kind !== "proxy-pool" || cur.kuncungGenerating) return;
-      cur.kuncungGenerating = true;
-      cur.kuncungError = undefined;
-      cur.kuncungStatusMsg = undefined;
-      render();
-      try {
-        const uri = await invokeWithTimeout(
-          invoke<string>("generate_kuncung_proxy", {
-            domain: cur.kuncungBug ?? "",
-            host: cur.kuncungWorker ?? "",
-            path: cur.kuncungPath ?? "",
-            protocol: cur.kuncungProtocol ?? "vless",
-            mode: cur.kuncungMode ?? "normal",
-          }),
-          24_000,
-          t("Generate URI timeout (>24 detik). Periksa koneksi internet Anda.")
-        );
-        cur.kuncungOutput = uri;
-        cur.kuncungStatusMsg = t("URI proxy berhasil dibuat.");
-      } catch (err) {
-        const errText = err instanceof Error ? err.message : String(err);
-        cur.kuncungStatusMsg = undefined;
-        cur.kuncungError = errText;
-        void invoke("log_proxy_error", {
-          stage: "kuncung_generate_ui",
-          message: errText,
-          detail: null,
-        }).catch(() => {});
-        cur.errorLogs = await invoke<ProxyErrorLogEntry[]>("get_proxy_error_logs").catch(
-          () => cur.errorLogs ?? []
-        );
-      } finally {
-        cur.kuncungGenerating = false;
-        if (modal === cur) {
-          render();
-        }
-      }
-    });
-
-    document.querySelector("#kuncung-copy-uri-btn")?.addEventListener("click", (ev) => {
-      if (modal.kind !== "proxy-pool" || !modal.kuncungOutput) return;
-      void copyTextWithFlash(
-        modal.kuncungOutput,
-        ev.currentTarget as HTMLButtonElement,
-        t("Tersalin")
-      );
-    });
-
-    document.querySelector("#kuncung-use-sub-btn")?.addEventListener("click", async () => {
-      const cur = modal;
-      if (cur.kind !== "proxy-pool" || !cur.kuncungOutput || cur.subFetching) return;
-      const uri = cur.kuncungOutput;
-      cur.sourceTab = "sub";
-      cur.subUrlDraft = uri;
-      cur.subError = undefined;
-      if (!cur.timezoneDraft.trim()) {
-        if (cur.kuncungCountry === "SG") {
-          cur.timezoneDraft = "Asia/Singapore";
-        } else if (cur.kuncungCountry === "US") {
-          cur.timezoneDraft = "America/Los_Angeles";
-        }
-      }
-      cur.subFetching = true;
-      render();
-      try {
-        const nodes = await invoke<SubscriptionNode[]>("fetch_subscription_nodes", {
-          source: uri,
-        });
-        if (modal === cur) {
-          cur.subNodes = nodes.map((n) => ({ ...n, enabled: true }));
-        }
-      } catch (err) {
-        if (modal === cur) {
-          cur.subError = String(err);
-        }
-      } finally {
-        if (modal === cur) {
-          cur.subFetching = false;
-          render();
-        }
-      }
-    });
-
-    document.querySelector("#kuncung-open-qris-btn")?.addEventListener("click", async (ev) => {
-      const url = (ev.currentTarget as HTMLButtonElement).dataset.qrisUrl;
-      if (!url) return;
-      await invoke("open_external_url", { url }).catch(() => {});
-    });
-
-    document.querySelector("#proxy-error-log-toggle-btn")?.addEventListener("click", () => {
-      if (modal.kind !== "proxy-pool") return;
-      modal.errorLogsOpen = !modal.errorLogsOpen;
-      render();
-    });
-
-    document.querySelector("#proxy-error-log-refresh-btn")?.addEventListener("click", async () => {
-      const cur = modal;
-      if (cur.kind !== "proxy-pool" || cur.errorLogsLoading) return;
-      cur.errorLogsLoading = true;
-      render();
-      try {
-        const logs = await invoke<ProxyErrorLogEntry[]>("get_proxy_error_logs");
-        if (modal === cur) {
-          cur.errorLogs = logs;
-        }
-      } finally {
-        if (modal === cur) {
-          cur.errorLogsLoading = false;
-          render();
-        }
-      }
-    });
-
-    document.querySelector("#proxy-error-log-copy-btn")?.addEventListener("click", (ev) => {
-      if (modal.kind !== "proxy-pool" || !modal.errorLogs?.length) return;
-      const text = modal.errorLogs
-        .map(
-          (e) =>
-            `[${new Date(e.timestampMs).toISOString()}] [${e.stage}] ${e.message}${e.detail ? ` | ${e.detail}` : ""}`
-        )
-        .join("\n");
-      void copyTextWithFlash(text, ev.currentTarget as HTMLButtonElement, t("Tersalin"));
-    });
-
-    document.querySelector("#proxy-error-log-clear-btn")?.addEventListener("click", async () => {
-      const cur = modal;
-      if (cur.kind !== "proxy-pool") return;
-      await invoke("clear_proxy_error_logs").catch(() => {});
-      if (modal === cur) {
-        cur.errorLogs = [];
-        render();
       }
     });
 
