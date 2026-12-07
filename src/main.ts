@@ -196,6 +196,96 @@ type ProxiflyPresetResponse = {
   fetchedAtMs: number;
 };
 
+type RawProxiflyJsonItem = {
+  proxy?: string;
+  ip?: string;
+  port?: number;
+  score?: number;
+  geolocation?: { country?: string } | null;
+};
+
+let proxiflyRawCache: {
+  fetchedAtMs: number;
+  sourceUrl: string;
+  entries: RawProxiflyJsonItem[];
+} | null = null;
+
+async function fetchProxiflyViaWebView(
+  country: string,
+  limit: number,
+  forceRefresh: boolean
+): Promise<ProxiflyPresetResponse> {
+  const now = Date.now();
+  let sourceUrl = proxiflyRawCache?.sourceUrl ?? "";
+  let entries = proxiflyRawCache?.entries ?? [];
+  if (forceRefresh || !proxiflyRawCache || now - proxiflyRawCache.fetchedAtMs > 60_000) {
+    const urls = [
+      "https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/socks5/data.json",
+      "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/socks5/data.json",
+    ];
+    let loaded: RawProxiflyJsonItem[] | null = null;
+    let lastErr: unknown = null;
+    for (const u of urls) {
+      const ctrl = new AbortController();
+      const timer = window.setTimeout(() => ctrl.abort(), 12_000);
+      try {
+        const resp = await fetch(u, { signal: ctrl.signal, cache: "no-store" });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const json = (await resp.json()) as RawProxiflyJsonItem[];
+        if (!Array.isArray(json)) throw new Error("Invalid JSON array");
+        loaded = json;
+        sourceUrl = u;
+        break;
+      } catch (e) {
+        lastErr = e;
+      } finally {
+        window.clearTimeout(timer);
+      }
+    }
+    if (!loaded) {
+      throw lastErr instanceof Error ? lastErr : new Error(String(lastErr ?? "Fetch failed"));
+    }
+    entries = loaded;
+    proxiflyRawCache = { fetchedAtMs: now, sourceUrl, entries };
+  }
+
+  const wantCc = country.trim().toUpperCase();
+  const counts = new Map<string, number>();
+  const matched: Array<{ score: number; uri: string }> = [];
+  let totalAvailable = 0;
+
+  for (const item of entries) {
+    const uri =
+      item.proxy?.trim() ||
+      (item.ip?.trim() && item.port ? `socks5://${item.ip.trim()}:${item.port}` : "");
+    if (!uri) continue;
+    totalAvailable += 1;
+    const cc = item.geolocation?.country?.trim().toUpperCase() || "ZZ";
+    counts.set(cc, (counts.get(cc) ?? 0) + 1);
+    if (!wantCc || wantCc === cc) {
+      matched.push({ score: item.score ?? 0, uri });
+    }
+  }
+
+  matched.sort((a, b) => b.score - a.score);
+  const countries: ProxiflyCountryCount[] = [...counts.entries()]
+    .map(([code, count]) => ({ code, count }))
+    .sort((a, b) => {
+      const ar = a.code === "SG" ? 2 : a.code === "US" ? 1 : 0;
+      const br = b.code === "SG" ? 2 : b.code === "US" ? 1 : 0;
+      return br - ar || b.count - a.count;
+    });
+
+  return {
+    sourceUrl,
+    proxies: matched.slice(0, limit).map((m) => m.uri),
+    totalAvailable,
+    matchedCount: matched.length,
+    countries,
+    fetchedAtMs: proxiflyRawCache.fetchedAtMs,
+  };
+}
+
 type ModalMode =
   | { kind: "none" }
   | ({ kind: "add"; providerId: ProviderId } & AccountDraft)
@@ -12452,7 +12542,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       }
     });
 
-    const syncProxiflySocks5 = async (countryOverride?: string) => {
+    const syncProxiflySocks5 = async (countryOverride?: string, forceRefresh = false) => {
       const cur = modal;
       if (cur.kind !== "proxy-pool" || cur.proxiflyLoading) return;
       const targetCountry = countryOverride !== undefined ? countryOverride : (cur.proxiflyCountry ?? "SG");
@@ -12462,18 +12552,23 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       cur.proxiflyStatusMsg = undefined;
       render();
       try {
-        const res = await Promise.race([
-          invoke<ProxiflyPresetResponse>("fetch_proxifly_socks5", {
-            country: targetCountry || null,
-            limit: 25,
-          }),
-          new Promise<ProxiflyPresetResponse>((_, reject) =>
-            window.setTimeout(
-              () => reject(new Error(t("Sinkronisasi proxifly timeout (>28 detik). Periksa koneksi internet Anda."))),
-              28_000
-            )
-          ),
-        ]);
+        let res: ProxiflyPresetResponse;
+        try {
+          res = await fetchProxiflyViaWebView(targetCountry, 25, forceRefresh);
+        } catch {
+          res = await Promise.race([
+            invoke<ProxiflyPresetResponse>("fetch_proxifly_socks5", {
+              country: targetCountry || null,
+              limit: 25,
+            }),
+            new Promise<ProxiflyPresetResponse>((_, reject) =>
+              window.setTimeout(
+                () => reject(new Error(t("Sinkronisasi proxifly timeout (>28 detik). Periksa koneksi internet Anda."))),
+                20_000
+              )
+            ),
+          ]);
+        }
         cur.proxiflyCountries = res.countries;
         cur.proxiflyTotal = res.totalAvailable;
         cur.sourceTab = "manual";
@@ -12508,19 +12603,19 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     };
 
     document.querySelector("#proxifly-sync-btn")?.addEventListener("click", () => {
-      void syncProxiflySocks5();
+      void syncProxiflySocks5(undefined, true);
     });
 
     document.querySelectorAll<HTMLButtonElement>("[data-proxifly-country]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const cc = btn.dataset.proxiflyCountry ?? "";
-        void syncProxiflySocks5(cc);
+        void syncProxiflySocks5(cc, false);
       });
     });
 
     document.querySelector<HTMLSelectElement>("#proxifly-country-select")?.addEventListener("change", (ev) => {
       const cc = (ev.currentTarget as HTMLSelectElement).value;
-      void syncProxiflySocks5(cc);
+      void syncProxiflySocks5(cc, false);
     });
 
     document.querySelector("#pool-delete-btn")?.addEventListener("click", async () => {

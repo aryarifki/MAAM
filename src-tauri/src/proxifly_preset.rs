@@ -53,9 +53,10 @@ fn build_http_client(
   resolve_override: Option<(&str, IpAddr, u16)>,
 ) -> Result<reqwest::Client, String> {
   let mut builder = reqwest::Client::builder()
-    .connect_timeout(Duration::from_secs(8))
-    .read_timeout(Duration::from_secs(12))
-    .timeout(Duration::from_secs(18))
+    .http1_only()
+    .connect_timeout(Duration::from_secs(5))
+    .read_timeout(Duration::from_secs(8))
+    .timeout(Duration::from_secs(12))
     .no_proxy()
     .user_agent(BROWSER_USER_AGENT);
   if let Some((host, ip, port)) = resolve_override {
@@ -111,7 +112,7 @@ async fn resolve_host_via_doh_ip(host: &str) -> Option<IpAddr> {
 }
 
 async fn send_and_read_text(client: &reqwest::Client, url: &str) -> Result<String, String> {
-  let resp = tokio::time::timeout(Duration::from_secs(18), client.get(url).send())
+  let resp = tokio::time::timeout(Duration::from_secs(8), client.get(url).send())
     .await
     .map_err(|_| format!("Timeout menghubungi {url}"))?
     .map_err(|e| format!("Gagal terhubung ke {url}: {e}"))?;
@@ -119,7 +120,7 @@ async fn send_and_read_text(client: &reqwest::Client, url: &str) -> Result<Strin
   if !status.is_success() {
     return Err(format!("Server {url} mengembalikan HTTP {status}"));
   }
-  tokio::time::timeout(Duration::from_secs(15), resp.text())
+  tokio::time::timeout(Duration::from_secs(8), resp.text())
     .await
     .map_err(|_| format!("Timeout membaca respons {url}"))?
     .map_err(|e| format!("Gagal membaca respons {url}: {e}"))
@@ -152,13 +153,13 @@ pub async fn fetch_proxifly_socks5(
   limit: Option<usize>,
 ) -> Result<ProxiflyPresetResponse, String> {
   match tokio::time::timeout(
-    Duration::from_secs(28),
+    Duration::from_secs(18),
     fetch_proxifly_socks5_inner(country, limit),
   )
   .await
   {
     Ok(res) => res,
-    Err(_) => Err("Sinkronisasi proxifly timeout (>28 detik). Periksa koneksi internet Anda.".to_string()),
+    Err(_) => Err("Sinkronisasi proxifly timeout (>18 detik). Periksa koneksi internet Anda.".to_string()),
   }
 }
 
