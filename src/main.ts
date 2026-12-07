@@ -1033,6 +1033,7 @@ let mobileQuickMenuOpen = false;
 let mobileContactQuery = "";
 let mobileMessagesQuery = "";
 let mobileGroupToolsOpen = false;
+let autoPromptedUpdateVersion: string | null = null;
 const MOBILE_COLLAPSED_GROUPS_KEY = "maam.mobile.collapsedGroups";
 const DESKTOP_COLLAPSED_GROUPS_KEY = "maam.desktop.collapsedGroups";
 const DESKTOP_PINNED_IDS_KEY = "maam.desktop.pinnedIds";
@@ -4011,6 +4012,16 @@ async function runCheckForUpdates(silent: boolean): Promise<void> {
     }
   } finally {
     updateState.checking = false;
+    if (
+      silent &&
+      updateState.result?.hasUpdate &&
+      modal.kind === "none" &&
+      autoPromptedUpdateVersion !== updateState.result.latestVersion
+    ) {
+      autoPromptedUpdateVersion = updateState.result.latestVersion;
+      void setModal({ kind: "update" });
+      return;
+    }
     if (!silent || updateState.result?.hasUpdate || modal.kind === "update") {
       rerenderPreservingScroll();
     }
@@ -4263,7 +4274,10 @@ function renderUpdateModal(): string {
   } else if (res) {
     const noteText = tBackend(res.releaseNotes.trim());
     if (hasUpdate) {
-      bodyHtml += `<div class="update-notes">${escapeHtml(noteText || t("包含稳定性改进与问题修复。"))}</div>`;
+      bodyHtml += `
+        <div style="font-size:12px;font-weight:600;color:var(--text-secondary, #94a3b8);margin-bottom:6px">${tHtml("更新日志")}</div>
+        <div class="update-notes" style="white-space:pre-line">${escapeHtml(noteText || t("包含稳定性改进与问题修复。"))}</div>
+      `;
       if (!res.downloadUrl) {
         bodyHtml += `<div class="modal-desc">${tHtml("当前发布尚未包含本平台自动安装包，请点击「发布页」手动下载。")}</div>`;
       }
@@ -15348,9 +15362,60 @@ async function bootstrap(): Promise<void> {
   window.addEventListener("resize", handleDesktopLayoutChange);
   window.visualViewport?.addEventListener("resize", handleDesktopLayoutChange);
   void refreshProxyHealth(snapshot.selectedProviderId);
+  (window as unknown as Record<string, unknown>).__maamHandleAndroidBack = (): "handled" | "root" => {
+    if (modal.kind !== "none") {
+      if (
+        (modal.kind === "update" && (updateState.checking || updateState.installing)) ||
+        ("saving" in modal && modal.saving)
+      ) {
+        return "handled";
+      }
+      void setModal({ kind: "none" });
+      return "handled";
+    }
+    if (mobileQuickMenuOpen) {
+      mobileQuickMenuOpen = false;
+      rerenderPreservingScroll();
+      return "handled";
+    }
+    if (mobileGroupToolsOpen) {
+      mobileGroupToolsOpen = false;
+      rerenderPreservingScroll();
+      return "handled";
+    }
+    if (directTopicsOpen) {
+      directTopicsOpen = false;
+      rerenderPreservingScroll();
+      return "handled";
+    }
+    if (
+      snapshot &&
+      isMobilePlatform(snapshot.platform) &&
+      viewMode === "groups" &&
+      !mobileGroupListOpen &&
+      snapshot.activeGroupId
+    ) {
+      mobileGroupListOpen = true;
+      rerenderPreservingScroll();
+      return "handled";
+    }
+    if (mobileTab !== "messages") {
+      mobileTab = "messages";
+      rerenderPreservingScroll();
+      return "handled";
+    }
+    if (mobileMessagesQuery.trim() || mobileContactQuery.trim()) {
+      mobileMessagesQuery = "";
+      mobileContactQuery = "";
+      rerenderPreservingScroll();
+      return "handled";
+    }
+    return "root";
+  };
+
   setTimeout(() => {
     void runCheckForUpdates(true);
-  }, 3000);
+  }, 1500);
   window.setInterval(() => {
     void maybeAutoCheckForUpdates();
   }, 30 * 60 * 1000);

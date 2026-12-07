@@ -101,7 +101,8 @@ internal object AccountSessionLanguage {
         "No cookies to copy yet. Please sign in first." to "Belum ada Cookie untuk disalin. Silakan masuk terlebih dahulu.",
         "Point the camera at a sync QR code" to "Arahkan kamera ke kode QR sinkronisasi",
         "Enable \"Install unknown apps\" in settings, then return and tap Install again." to "Aktifkan izin \"Instal aplikasi tidak dikenal\" di pengaturan, lalu kembali dan ketuk Instal lagi.",
-        "System installer opened. Follow prompts to update." to "Penginstal sistem dibuka. Ikuti petunjuk untuk memperbarui."
+        "System installer opened. Follow prompts to update." to "Penginstal sistem dibuka. Ikuti petunjuk untuk memperbarui.",
+        "Press back again to exit" to "Tekan kembali sekali lagi untuk keluar"
     )
 
     fun init(context: Context) {
@@ -281,6 +282,43 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
 
     @Volatile
     private var lastDownloadedPath: String? = null
+
+    @Volatile
+    private var lastBackPressedAtMs: Long = 0L
+
+    override fun load(webView: android.webkit.WebView) {
+        super.load(webView)
+        val componentActivity = activity as? androidx.activity.ComponentActivity ?: return
+        activity.runOnUiThread {
+            componentActivity.onBackPressedDispatcher.addCallback(
+                componentActivity,
+                object : androidx.activity.OnBackPressedCallback(true) {
+                    override fun handleOnBackPressed() {
+                        webView.evaluateJavascript(
+                            "(function(){return window.__maamHandleAndroidBack ? window.__maamHandleAndroidBack() : 'root';})()",
+                        ) { raw ->
+                            val result = raw?.trim()?.trim('"') ?: "root"
+                            if (result == "handled") {
+                                return@evaluateJavascript
+                            }
+                            val now = System.currentTimeMillis()
+                            if (now - lastBackPressedAtMs <= 2000L) {
+                                lastBackPressedAtMs = 0L
+                                activity.moveTaskToBack(true)
+                            } else {
+                                lastBackPressedAtMs = now
+                                android.widget.Toast.makeText(
+                                    activity,
+                                    AccountSessionLanguage.text("再按一次返回退出", "Press back again to exit"),
+                                    android.widget.Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
+                    }
+                },
+            )
+        }
+    }
 
     @Command
     fun setUiLanguage(invoke: Invoke) {

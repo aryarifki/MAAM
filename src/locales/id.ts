@@ -240,6 +240,7 @@ export const indonesian = {
   "待授权": "Menunggu izin",
   "正在准备下载...": "Menyiapkan unduhan...",
   "发现新版本 v{0}": "Pembaruan tersedia: v{0}",
+  "更新日志": "Log Perubahan",
   "最新 v{0}": "Terbaru: v{0}",
   "当前 v{0}": "Saat ini: v{0}",
   "正在连接 GitHub Releases 检查版本信息...": "Memeriksa pembaruan di GitHub Releases...",

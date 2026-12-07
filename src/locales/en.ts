@@ -240,6 +240,7 @@ export const english = {
   "待授权": "Needs approval",
   "正在准备下载...": "Preparing download...",
   "发现新版本 v{0}": "Update available: v{0}",
+  "更新日志": "Changelog",
   "最新 v{0}": "Latest: v{0}",
   "当前 v{0}": "Current: v{0}",
   "正在连接 GitHub Releases 检查版本信息...": "Checking GitHub Releases for updates...",
