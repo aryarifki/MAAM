@@ -81,6 +81,12 @@ pub struct UpdateProgressEvent {
 }
 
 #[derive(Debug, Deserialize)]
+struct ManifestCommit {
+  sha: String,
+  message: String,
+}
+
+#[derive(Debug, Deserialize)]
 struct LatestManifest {
   version: String,
   #[serde(default)]
@@ -94,7 +100,39 @@ struct LatestManifest {
   #[serde(default)]
   commit_sha: Option<String>,
   #[serde(default)]
+  commits: Vec<ManifestCommit>,
+  #[serde(default)]
   platforms: HashMap<String, LatestPlatformAsset>,
+}
+
+fn build_ci_release_notes(ci_manifest: &LatestManifest, current_commit: Option<&str>) -> String {
+  let Some(cur) = current_commit.map(str::trim).filter(|s| !s.is_empty()) else {
+    return ci_manifest.notes.clone();
+  };
+  if ci_manifest.commits.is_empty() {
+    return ci_manifest.notes.clone();
+  }
+  let mut new_lines = Vec::new();
+  for entry in &ci_manifest.commits {
+    let sha = entry.sha.trim();
+    if sha.eq_ignore_ascii_case(cur) {
+      break;
+    }
+    let msg = entry.message.trim();
+    if !msg.is_empty() && !sha.is_empty() {
+      new_lines.push(format!("- {msg} ({sha})"));
+    }
+  }
+  if new_lines.is_empty() {
+    return ci_manifest.notes.clone();
+  }
+  let header_sha = ci_manifest
+    .commit_sha
+    .as_deref()
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .unwrap_or("latest");
+  format!("[CI Build · {header_sha}]\n{}", new_lines.join("\n"))
 }
 
 #[derive(Debug, Deserialize)]
@@ -405,7 +443,7 @@ pub async fn check_for_updates(
                 latest_label
               },
               has_update: true,
-              release_notes: ci_manifest.notes,
+              release_notes: build_ci_release_notes(&ci_manifest, current_commit.as_deref()),
               pub_date: ci_manifest.pub_date,
               download_url: Some(asset.url.clone()),
               sha256: extract_sha256_digest(asset.sha256.as_deref()),
@@ -1196,4 +1234,55 @@ pub async fn fetch_community_qr(force: bool) -> Result<CommunityQrInfo, String> 
   let mut guard = cache_lock.lock().await;
   *guard = Some((std::time::Instant::now(), info.clone()));
   Ok(info)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn make_ci_manifest() -> LatestManifest {
+    LatestManifest {
+      version: "1.0.0-ci.d97409f".to_string(),
+      notes: "[CI Build · d97409f]\n- docs(readme): rewrite README (d97409f)".to_string(),
+      pub_date: None,
+      release_page_url: None,
+      is_ci_build: true,
+      commit_sha: Some("d97409f".to_string()),
+      commits: vec![
+        ManifestCommit {
+          sha: "d97409f".to_string(),
+          message: "docs(readme): rewrite README".to_string(),
+        },
+        ManifestCommit {
+          sha: "d0accce".to_string(),
+          message: "feat(group-knowledge): raise role limit to 500 chars".to_string(),
+        },
+        ManifestCommit {
+          sha: "a588b30".to_string(),
+          message: "feat(group-knowledge): add Markdown import".to_string(),
+        },
+        ManifestCommit {
+          sha: "fa7b1ab".to_string(),
+          message: "fix(proxifly): use WebView native fetch".to_string(),
+        },
+      ],
+      platforms: HashMap::new(),
+    }
+  }
+
+  #[test]
+  fn ci_release_notes_lists_all_new_commits_since_installed_sha() {
+    let manifest = make_ci_manifest();
+    let notes = build_ci_release_notes(&manifest, Some("fa7b1ab"));
+    assert_eq!(
+      notes,
+      "[CI Build · d97409f]\n- docs(readme): rewrite README (d97409f)\n- feat(group-knowledge): raise role limit to 500 chars (d0accce)\n- feat(group-knowledge): add Markdown import (a588b30)"
+    );
+  }
+
+  #[test]
+  fn ci_release_notes_falls_back_to_manifest_notes_when_sha_missing() {
+    let manifest = make_ci_manifest();
+    assert_eq!(build_ci_release_notes(&manifest, None), manifest.notes);
+  }
 }

@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          fetch-depth: 10
+          fetch-depth: 30
       - name: Verify version consistency
         run: |
           v_tauri=$(jq -r '.version' src-tauri/tauri.conf.json)
@@ -187,7 +187,11 @@ jobs:
           apk_sha=$(sha256sum "$ci_dir/muse-account-manager-android-arm64-ci.apk" | awk '{print $1}')
           apk_size=$(stat -c%s "$ci_dir/muse-account-manager-android-arm64-ci.apk")
           pub_date=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-          prev_sha="${{ github.event.before }}"
+          prev_published_sha=""
+          if gh release download ci-latest -p ci-latest.json -O "$ci_dir/prev-ci-latest.json" >/dev/null 2>&1; then
+            prev_published_sha=$(jq -r '.commit_sha // empty' "$ci_dir/prev-ci-latest.json" 2>/dev/null || true)
+          fi
+          prev_sha="${prev_published_sha:-${{ github.event.before }}}"
           commit_notes=""
           if [ -n "$prev_sha" ] && [ "$prev_sha" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${prev_sha}^{commit}" 2>/dev/null; then
             commit_notes=$(git log "${prev_sha}..${GITHUB_SHA}" --pretty=format:"- %s (%h)" 2>/dev/null || true)
@@ -195,6 +199,7 @@ jobs:
           if [ -z "$commit_notes" ]; then
             commit_notes=$(git log -n 1 --pretty=format:"- %s (%h)" 2>/dev/null || echo "- CI Build ${short_sha}")
           fi
+          commits_json=$(git log -n 20 --pretty=format:'%h%x1f%s' 2>/dev/null | jq -R -s 'split("\n") | map(select(length > 0)) | map(split("\u001f") | {sha: .[0], message: (.[1] // "")})' || echo '[]')
           notes=$(printf '[CI Build · %s]\n%s' "$short_sha" "$commit_notes")
           base_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/ci-latest"
 
@@ -207,6 +212,7 @@ jobs:
             --arg apk_url "${base_url}/muse-account-manager-android-arm64-ci.apk" \
             --arg apk_sha "$apk_sha" \
             --argjson apk_size "$apk_size" \
+            --argjson commits "$commits_json" \
             '{
               version: $version,
               notes: $notes,
@@ -214,6 +220,7 @@ jobs:
               release_page_url: $release_page_url,
               is_ci_build: true,
               commit_sha: $commit_sha,
+              commits: $commits,
               platforms: {
                 android: {
                   url: $apk_url,
