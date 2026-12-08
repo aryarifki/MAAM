@@ -187,7 +187,14 @@ jobs:
           apk_sha=$(sha256sum "$ci_dir/muse-account-manager-android-arm64-ci.apk" | awk '{print $1}')
           apk_size=$(stat -c%s "$ci_dir/muse-account-manager-android-arm64-ci.apk")
           pub_date=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-          commit_notes=$(git log -n 5 --pretty=format:"- %s (%h)" 2>/dev/null || echo "- CI Build ${short_sha}")
+          prev_sha="${{ github.event.before }}"
+          commit_notes=""
+          if [ -n "$prev_sha" ] && [ "$prev_sha" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${prev_sha}^{commit}" 2>/dev/null; then
+            commit_notes=$(git log "${prev_sha}..${GITHUB_SHA}" --pretty=format:"- %s (%h)" 2>/dev/null || true)
+          fi
+          if [ -z "$commit_notes" ]; then
+            commit_notes=$(git log -n 1 --pretty=format:"- %s (%h)" 2>/dev/null || echo "- CI Build ${short_sha}")
+          fi
           notes=$(printf '[CI Build · %s]\n%s' "$short_sha" "$commit_notes")
           base_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/ci-latest"
 
@@ -306,7 +313,7 @@ jobs:
             notes=$(git log "${prev_tag}..HEAD" --pretty=format:"- %s" 2>/dev/null || true)
           fi
           if [ -z "${notes:-}" ]; then
-            notes=$(git log -n 10 --pretty=format:"- %s" 2>/dev/null || echo "Release ${tag}")
+            notes=$(git log -n 1 --pretty=format:"- %s" 2>/dev/null || echo "Release ${tag}")
           fi
 
           jq -n \

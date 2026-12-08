@@ -1684,7 +1684,7 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
           let role_str: String = r_obj
             .get("role")
             .and_then(|v| v.as_str())
-            .map(|s| s.trim().chars().take(120).collect())
+            .map(|s| s.trim().chars().take(500).collect())
             .unwrap_or_default();
           let cue_agent_uid = r_obj
             .get("cueAgentUid")

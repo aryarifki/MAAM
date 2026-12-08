@@ -20998,7 +20998,7 @@ impl SessionManager {
         provider_id: mr.member.provider_id,
         uuid,
       };
-      let role_str: String = mr.role.trim().chars().take(120).collect();
+      let role_str: String = mr.role.trim().chars().take(500).collect();
       let cue_agent_uid = mr
         .cue_agent_uid
         .as_deref()

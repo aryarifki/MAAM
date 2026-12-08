@@ -5467,7 +5467,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         warningsHtmlItems.push(`<li>${tHtml("Anggota tidak ditemukan untuk peran: {0}", escapeHtml(uHeading))}</li>`);
       }
       if (preview.siteRulesNonJsonWarning) {
-        warningsHtmlItems.push(`<li>${tHtml("Aturan situs bukan JSON array valid; periksa sebelum menyimpan di tab Aturan situs.")}</li>`);
+        warningsHtmlItems.push(`<li>${tHtml("Aturan situs berupa teks kebijakan AI (bukan JSON); akan ditambahkan sebagai keahlian «Aturan Situs» agar terkirim ke anggota AI.")}</li>`);
       }
 
       const errorsHtmlItems = preview.validationErrors.map((err) => {
@@ -5485,6 +5485,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         }
         if (err.code === "skill_content_empty") {
           return `<li>${tHtml("Isi keahlian «{0}» tidak boleh kosong.", escapeHtml(err.name))}</li>`;
+        }
+        if (err.code === "site_rules_skill_too_long") {
+          return `<li>${tHtml("Aturan situs (sebagai keahlian) melebihi batas: {0}/{1} karakter.", err.count, err.limit)}</li>`;
         }
         return `<li>${tHtml("Peran «{0}» melebihi batas: {1}/{2} karakter.", escapeHtml(err.heading), err.count, err.limit)}</li>`;
       });
@@ -5532,6 +5535,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       const ctxOver = preview.validationErrors.some((e) => e.section === "context");
       const skillsOver = preview.validationErrors.some((e) => e.section === "skills");
       const rolesOver = preview.validationErrors.some((e) => e.section === "roles");
+      const siteOver = preview.validationErrors.some((e) => e.section === "siteRules");
 
       return `
         <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
@@ -5552,7 +5556,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               ${renderPreviewSection("context", tHtml("共享上下文"), 4, `${ctxCount}/${MAX_SHARED_CONTEXT_CHARS}`, ctxOver)}
               ${renderPreviewSection("skills", tHtml("Keahlian Bersama"), 4, t("{0} skill (maks {1})", skillsParsed.length, MAX_SHARED_SKILLS_COUNT), skillsOver)}
               ${renderPreviewSection("roles", tHtml("Peran & Sesi"), 4, t("{0} cocok (maks {1} kar)", rolesParsed.matched.length, MAX_MEMBER_ROLE_CHARS), rolesOver)}
-              ${renderPreviewSection("siteRules", tHtml("Aturan Situs"), 3, t("{0} karakter", siteLen), false)}
+              ${renderPreviewSection("siteRules", tHtml("Aturan Situs"), 3, t("{0} karakter", siteLen), siteOver)}
             </div>
             <div class="modal-footer">
               <button id="modal-preview-cancel-btn" class="btn" type="button">${tHtml("Batal Pratinjau")}</button>
@@ -5684,7 +5688,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               </div>
               <input
                 class="modal-input role-input"
-                maxlength="120"
+                maxlength="500"
                 data-role-provider="${escapeHtml(m.providerId)}"
                 data-role-uuid="${escapeHtml(m.uuid)}"
                 placeholder="${tHtml("成员分工（如：前端性能优化与交互评审）")}"
@@ -14610,6 +14614,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             if (err.code === "skill_content_empty") {
               return `<li>${tHtml("Isi keahlian «{0}» tidak boleh kosong.", escapeHtml(err.name))}</li>`;
             }
+            if (err.code === "site_rules_skill_too_long") {
+              return `<li>${tHtml("Aturan situs (sebagai keahlian) melebihi batas: {0}/{1} karakter.", err.count, err.limit)}</li>`;
+            }
             return `<li>${tHtml("Peran «{0}» melebihi batas: {1}/{2} karakter.", escapeHtml(err.heading), err.count, err.limit)}</li>`;
           })
           .join("");
@@ -14660,7 +14667,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     modal.skillsDraft = applied.skillsDraft;
     modal.rolesDraft = applied.rolesDraft;
     modal.adaptersJsonDraft = applied.adaptersJsonDraft;
-    if (validated.presentSections.siteRules) {
+    if (applied.siteRulesAppliedToAdapters) {
       modal.adaptersLoaded = true;
       modal.adaptersDirtyFromImport = true;
     }

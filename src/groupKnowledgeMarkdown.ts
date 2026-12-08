@@ -8,7 +8,8 @@ export const MAX_SHARED_SKILLS_COUNT = 30;
 export const MAX_SKILL_NAME_CHARS = 40;
 export const MAX_SKILL_DESC_CHARS = 120;
 export const MAX_SKILL_CONTENT_CHARS = 2000;
-export const MAX_MEMBER_ROLE_CHARS = 120;
+export const MAX_MEMBER_ROLE_CHARS = 500;
+export const SITE_RULES_SKILL_NAME = "Aturan Situs";
 
 export type KnowledgeSectionKey = "context" | "skills" | "roles" | "siteRules";
 
@@ -42,7 +43,8 @@ export type ValidationErrorItem =
   | { section: "skills"; code: "skill_name_too_long"; name: string; count: number; limit: number }
   | { section: "skills"; code: "skill_content_too_long"; name: string; count: number; limit: number }
   | { section: "skills"; code: "skill_content_empty"; name: string }
-  | { section: "roles"; code: "role_too_long"; heading: string; count: number; limit: number };
+  | { section: "roles"; code: "role_too_long"; heading: string; count: number; limit: number }
+  | { section: "siteRules"; code: "site_rules_skill_too_long"; count: number; limit: number };
 
 export type ImportFileMetaResult =
   | { ok: true }
@@ -286,6 +288,11 @@ export function isValidSiteAdaptersJson(text: string): boolean {
   }
 }
 
+export function isSiteRulesProse(text: string): boolean {
+  const trimmed = text.trim();
+  return trimmed.length > 0 && !isValidSiteAdaptersJson(trimmed);
+}
+
 export function validatePreviewSections(
   preview: KnowledgeImportPreviewState,
   members: GroupMemberInfo[]
@@ -306,8 +313,10 @@ export function validatePreviewSections(
     }
   }
 
+  let totalSkillsCount = 0;
   if (preview.presentSections.skills) {
     const skills = parseSkillsSection(preview.rawSections.skills);
+    totalSkillsCount = skills.length;
     if (skills.length > MAX_SHARED_SKILLS_COUNT) {
       validationErrors.push({
         section: "skills",
@@ -362,8 +371,24 @@ export function validatePreviewSections(
 
   if (preview.presentSections.siteRules) {
     const siteText = preview.rawSections.siteRules.trim();
-    if (siteText && !isValidSiteAdaptersJson(siteText)) {
+    if (isSiteRulesProse(siteText)) {
       siteRulesNonJsonWarning = true;
+      if (siteText.length > MAX_SKILL_CONTENT_CHARS) {
+        validationErrors.push({
+          section: "siteRules",
+          code: "site_rules_skill_too_long",
+          count: siteText.length,
+          limit: MAX_SKILL_CONTENT_CHARS,
+        });
+      }
+      if (totalSkillsCount + 1 > MAX_SHARED_SKILLS_COUNT) {
+        validationErrors.push({
+          section: "skills",
+          code: "too_many_skills",
+          count: totalSkillsCount + 1,
+          limit: MAX_SHARED_SKILLS_COUNT,
+        });
+      }
     }
   }
 
@@ -531,6 +556,7 @@ export function applyPreviewToKnowledgeDrafts(
   skillsDraft: GroupSharedSkill[];
   rolesDraft: GroupMemberRole[];
   adaptersJsonDraft: string;
+  siteRulesAppliedToAdapters: boolean;
 } {
   const contextDraft = preview.presentSections.context
     ? preview.rawSections.context.trim()
@@ -544,7 +570,7 @@ export function applyPreviewToKnowledgeDrafts(
         content: sk.content,
         enabled: true,
       }))
-    : current.skillsDraft;
+    : current.skillsDraft.map((s) => ({ ...s }));
 
   let rolesDraft = current.rolesDraft.map((r) => ({
     member: { ...r.member },
@@ -567,15 +593,41 @@ export function applyPreviewToKnowledgeDrafts(
     }
   }
 
-  const adaptersJsonDraft = preview.presentSections.siteRules
-    ? preview.rawSections.siteRules.trim()
-    : current.adaptersJsonDraft;
+  let adaptersJsonDraft = current.adaptersJsonDraft;
+  let siteRulesAppliedToAdapters = false;
+  if (preview.presentSections.siteRules) {
+    const siteText = preview.rawSections.siteRules.trim();
+    if (isSiteRulesProse(siteText)) {
+      const targetIdx = skillsDraft.findIndex(
+        (s) => s.name.trim().toLowerCase() === SITE_RULES_SKILL_NAME.toLowerCase()
+      );
+      if (targetIdx >= 0) {
+        skillsDraft[targetIdx] = {
+          ...skillsDraft[targetIdx],
+          content: siteText,
+          enabled: true,
+        };
+      } else {
+        skillsDraft.push({
+          id: `skill_${nowMs}_site_rules`,
+          name: SITE_RULES_SKILL_NAME,
+          description: "",
+          content: siteText,
+          enabled: true,
+        });
+      }
+    } else {
+      adaptersJsonDraft = siteText;
+      siteRulesAppliedToAdapters = true;
+    }
+  }
 
   return {
     contextDraft,
     skillsDraft,
     rolesDraft,
     adaptersJsonDraft,
+    siteRulesAppliedToAdapters,
   };
 }
 
