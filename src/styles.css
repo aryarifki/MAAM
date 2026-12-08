@@ -4656,6 +4656,129 @@ body,
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
 }
 
+.knowledge-md-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.knowledge-md-applied-hint {
+  font-size: 11.5px;
+  color: var(--primary);
+  font-weight: 550;
+}
+
+.knowledge-import-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 52vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.knowledge-preview-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--stage-bg);
+}
+
+.knowledge-preview-sec-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.knowledge-preview-sec-title {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text-main);
+}
+
+.knowledge-preview-sec-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.knowledge-preview-badge {
+  font-size: 10.5px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-weight: 600;
+}
+
+.knowledge-preview-badge.ok {
+  background: rgba(16, 185, 129, 0.14);
+  color: #059669;
+}
+
+.knowledge-preview-badge.muted {
+  background: rgba(148, 163, 184, 0.16);
+  color: var(--text-sub);
+}
+
+.knowledge-preview-badge.danger {
+  background: rgba(239, 68, 68, 0.15);
+  color: #dc2626;
+}
+
+.knowledge-char-counter {
+  font-size: 11px;
+  color: var(--text-sub);
+  font-variant-numeric: tabular-nums;
+}
+
+.knowledge-char-counter.over-limit {
+  color: #dc2626;
+  font-weight: 650;
+}
+
+.knowledge-preview-empty {
+  font-size: 11.5px;
+  color: var(--text-sub);
+  padding: 4px 0;
+}
+
+.knowledge-preview-warnings,
+.knowledge-preview-errors {
+  font-size: 11.5px;
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+}
+
+.knowledge-preview-warnings {
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: #b45309;
+}
+
+.knowledge-preview-errors {
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.38);
+  color: #dc2626;
+}
+
+.knowledge-preview-box-title {
+  font-weight: 650;
+  margin-bottom: 4px;
+}
+
+.knowledge-preview-warnings ul,
+.knowledge-preview-errors ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
 .modal-textarea {
   width: 100%;
   resize: vertical;

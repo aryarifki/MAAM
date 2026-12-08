@@ -1,6 +1,21 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { escapeHtml, getLanguage, setLanguage, t, tBackend, tHtml } from "./i18n";
+import {
+  applyPreviewToKnowledgeDrafts,
+  generateKnowledgeTemplateMarkdown,
+  MAX_MEMBER_ROLE_CHARS,
+  MAX_SHARED_CONTEXT_CHARS,
+  MAX_SHARED_SKILLS_COUNT,
+  parseGroupKnowledgeMarkdown,
+  parseRolesSection,
+  parseSkillsSection,
+  validateImportFileMeta,
+  validatePreviewSections,
+  type GroupMemberInfo,
+  type KnowledgeImportPreviewState,
+  type KnowledgeSectionKey,
+} from "./groupKnowledgeMarkdown";
 
 function localizeProviderName(prov: Pick<ProviderInfo, "name"> | null | undefined): string {
   const raw = prov?.name ?? "";
@@ -347,6 +362,9 @@ type ModalMode =
       adaptersSnap?: SiteAdaptersSnapshot | null;
       adaptersJsonDraft: string;
       adaptersLoaded?: boolean;
+      adaptersDirtyFromImport?: boolean;
+      mdImportPreview?: KnowledgeImportPreviewState | null;
+      mdImportAppliedHint?: boolean;
       error?: string;
       saving?: boolean;
     }
@@ -5428,6 +5446,122 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const saving = Boolean(kModal.saving);
     const enabledCount = kModal.skillsDraft.filter((s) => s.enabled).length;
     const latestGroup = state.groupChats.find((g) => g.id === kModal.group.id) ?? kModal.group;
+    const memberInfos: GroupMemberInfo[] = latestGroup.members.map((m) => ({
+      member: m,
+      alias: resolveMemberMeta(state, m).alias,
+    }));
+
+    if (kModal.mdImportPreview) {
+      const preview = kModal.mdImportPreview;
+      const warningsHtmlItems: string[] = [];
+      for (const w of preview.parserWarnings) {
+        if (w.code === "preamble_text") {
+          warningsHtmlItems.push(`<li>${tHtml("Ada teks di luar bagian mana pun sebelum judul pertama; teks tersebut diabaikan.")}</li>`);
+        } else if (w.code === "unknown_heading") {
+          warningsHtmlItems.push(`<li>${tHtml("Judul tidak dikenali diabaikan: {0}", escapeHtml(w.heading))}</li>`);
+        } else if (w.code === "duplicate_heading") {
+          warningsHtmlItems.push(`<li>${tHtml("Judul duplikat ditolak (tidak digabung): {0}", escapeHtml(w.heading))}</li>`);
+        }
+      }
+      for (const uHeading of preview.unmatchedRoleHeadings) {
+        warningsHtmlItems.push(`<li>${tHtml("Anggota tidak ditemukan untuk peran: {0}", escapeHtml(uHeading))}</li>`);
+      }
+      if (preview.siteRulesNonJsonWarning) {
+        warningsHtmlItems.push(`<li>${tHtml("Aturan situs bukan JSON array valid; periksa sebelum menyimpan di tab Aturan situs.")}</li>`);
+      }
+
+      const errorsHtmlItems = preview.validationErrors.map((err) => {
+        if (err.code === "context_too_long") {
+          return `<li>${tHtml("Konteks bersama melebihi batas: {0}/{1} karakter.", err.count, err.limit)}</li>`;
+        }
+        if (err.code === "too_many_skills") {
+          return `<li>${tHtml("Keahlian bersama melebihi batas: {0}/{1} item.", err.count, err.limit)}</li>`;
+        }
+        if (err.code === "skill_name_too_long") {
+          return `<li>${tHtml("Nama keahlian «{0}» melebihi batas: {1}/{2} karakter.", escapeHtml(err.name), err.count, err.limit)}</li>`;
+        }
+        if (err.code === "skill_content_too_long") {
+          return `<li>${tHtml("Isi keahlian «{0}» melebihi batas: {1}/{2} karakter.", escapeHtml(err.name), err.count, err.limit)}</li>`;
+        }
+        if (err.code === "skill_content_empty") {
+          return `<li>${tHtml("Isi keahlian «{0}» tidak boleh kosong.", escapeHtml(err.name))}</li>`;
+        }
+        return `<li>${tHtml("Peran «{0}» melebihi batas: {1}/{2} karakter.", escapeHtml(err.heading), err.count, err.limit)}</li>`;
+      });
+
+      const hasValidationErrors = preview.validationErrors.length > 0;
+      const hasAnyPresentSection = (Object.values(preview.presentSections) as boolean[]).some(Boolean);
+
+      const renderPreviewSection = (
+        key: KnowledgeSectionKey,
+        title: string,
+        rows: number,
+        counterText: string,
+        isOverLimit: boolean
+      ) => {
+        const present = preview.presentSections[key];
+        const duplicated = preview.duplicateSections[key];
+        const statusBadge = duplicated
+          ? `<span class="knowledge-preview-badge danger">${tHtml("Duplikat · Ditolak")}</span>`
+          : present
+            ? `<span class="knowledge-preview-badge ok">${tHtml("Dari file")}</span>`
+            : `<span class="knowledge-preview-badge muted">${tHtml("Tidak ada · Data lama dipertahankan")}</span>`;
+        return `
+          <div class="knowledge-preview-section">
+            <div class="knowledge-preview-sec-head">
+              <span class="knowledge-preview-sec-title">${title}</span>
+              <div class="knowledge-preview-sec-meta">
+                ${statusBadge}
+                <span id="preview-counter-${key}" class="knowledge-char-counter ${isOverLimit ? "over-limit" : ""}">${escapeHtml(counterText)}</span>
+              </div>
+            </div>
+            ${
+              present
+                ? `<textarea id="preview-input-${key}" data-preview-section="${key}" class="modal-textarea ${key === "siteRules" ? "code" : ""}" rows="${rows}">${escapeHtml(preview.rawSections[key])}</textarea>`
+                : `<div class="knowledge-preview-empty">${duplicated ? tHtml("Bagian ini ditolak karena judul muncul lebih dari sekali.") : tHtml("Bagian tidak ditemukan di file; nilai saat ini tidak akan diubah.")}</div>`
+            }
+          </div>
+        `;
+      };
+
+      const ctxCount = preview.rawSections.context.trim().length;
+      const skillsParsed = preview.presentSections.skills ? parseSkillsSection(preview.rawSections.skills) : [];
+      const rolesParsed = preview.presentSections.roles ? parseRolesSection(preview.rawSections.roles, memberInfos) : { matched: [], unmatchedHeadings: [] };
+      const siteLen = preview.rawSections.siteRules.trim().length;
+
+      const ctxOver = preview.validationErrors.some((e) => e.section === "context");
+      const skillsOver = preview.validationErrors.some((e) => e.section === "skills");
+      const rolesOver = preview.validationErrors.some((e) => e.section === "roles");
+
+      return `
+        <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+          <div class="modal-card group-knowledge-modal-card">
+            <div class="modal-title">${tHtml("Pratinjau Impor Markdown · {0}", escapeHtml(preview.filename))}</div>
+            <div class="modal-desc">${tHtml("Periksa dan edit hasil pembagian sebelum diterapkan ke formulir. Perubahan belum disimpan sampai Anda menekan Simpan konfigurasi.")}</div>
+            ${
+              warningsHtmlItems.length > 0
+                ? `<div class="knowledge-preview-warnings" role="status"><div class="knowledge-preview-box-title">${tHtml("Peringatan Parser")}</div><ul>${warningsHtmlItems.join("")}</ul></div>`
+                : ""
+            }
+            ${
+              errorsHtmlItems.length > 0
+                ? `<div id="preview-validation-errors" class="knowledge-preview-errors" role="alert"><div class="knowledge-preview-box-title">${tHtml("Batas Validasi Terlampaui")}</div><ul>${errorsHtmlItems.join("")}</ul></div>`
+                : ""
+            }
+            <div class="knowledge-import-preview">
+              ${renderPreviewSection("context", tHtml("共享上下文"), 4, `${ctxCount}/${MAX_SHARED_CONTEXT_CHARS}`, ctxOver)}
+              ${renderPreviewSection("skills", tHtml("Keahlian Bersama"), 4, t("{0} skill (maks {1})", skillsParsed.length, MAX_SHARED_SKILLS_COUNT), skillsOver)}
+              ${renderPreviewSection("roles", tHtml("Peran & Sesi"), 4, t("{0} cocok (maks {1} kar)", rolesParsed.matched.length, MAX_MEMBER_ROLE_CHARS), rolesOver)}
+              ${renderPreviewSection("siteRules", tHtml("Aturan Situs"), 3, t("{0} karakter", siteLen), false)}
+            </div>
+            <div class="modal-footer">
+              <button id="modal-preview-cancel-btn" class="btn" type="button">${tHtml("Batal Pratinjau")}</button>
+              <button id="modal-preview-apply-btn" class="btn primary" type="button" ${hasValidationErrors || !hasAnyPresentSection ? "disabled" : ""}>${tHtml("Terapkan ke Formulir")}</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
 
     let tabBody = "";
     if (kModal.tab === "context") {
@@ -5602,6 +5736,12 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
         <div class="modal-card group-knowledge-modal-card">
           <div class="modal-title">${tHtml("共享上下文 & 技能 · {0}", escapeHtml(latestGroup.name))}</div>
+          <div class="knowledge-md-toolbar">
+            <input id="modal-knowledge-md-file" type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" hidden />
+            <button id="modal-knowledge-import-md-btn" class="mini-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("Impor Markdown")}</button>
+            <button id="modal-knowledge-download-tpl-btn" class="mini-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("Unduh Template")}</button>
+            ${kModal.mdImportAppliedHint ? `<span class="knowledge-md-applied-hint">${tHtml("Diisi dari Markdown (belum disimpan)")}</span>` : ""}
+          </div>
           <div class="knowledge-tabs">
             <button class="knowledge-tab ${kModal.tab === "context" ? "active" : ""}" data-knowledge-tab="context" type="button" ${saving ? "disabled" : ""}>${tHtml("共享上下文")}</button>
             <button class="knowledge-tab ${kModal.tab === "skills" ? "active" : ""}" data-knowledge-tab="skills" type="button" ${saving ? "disabled" : ""}>${tHtml("共享技能 ({0})", enabledCount)}</button>
@@ -8390,6 +8530,9 @@ async function openGroupKnowledgeModal(
     adaptersSnap: null,
     adaptersJsonDraft: "",
     adaptersLoaded: false,
+    adaptersDirtyFromImport: false,
+    mdImportPreview: null,
+    mdImportAppliedHint: false,
   });
 }
 
@@ -14315,6 +14458,218 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     return true;
   };
 
+  const getGroupMemberInfos = (group: GroupChatRecord): GroupMemberInfo[] => {
+    const latest = snapshot?.groupChats.find((g) => g.id === group.id) ?? group;
+    return latest.members.map((m) => ({
+      member: m,
+      alias: snapshot ? resolveMemberMeta(snapshot, m).alias : m.uuid.slice(0, 6),
+    }));
+  };
+
+  document.querySelector("#modal-knowledge-import-md-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "group-knowledge" || modal.saving) return;
+    const fileInput = document.querySelector<HTMLInputElement>("#modal-knowledge-md-file");
+    if (!fileInput) return;
+    fileInput.value = "";
+    fileInput.click();
+  });
+
+  document.querySelector<HTMLInputElement>("#modal-knowledge-md-file")?.addEventListener("change", async (ev) => {
+    const cur = modal;
+    if (cur.kind !== "group-knowledge" || cur.saving) return;
+    const inputEl = ev.currentTarget as HTMLInputElement;
+    const file = inputEl.files?.[0];
+    if (!file) return;
+
+    const metaCheck = validateImportFileMeta(file.name, file.size);
+    if (!metaCheck.ok) {
+      if (metaCheck.errorCode === "invalid_extension") {
+        cur.error = t("Format file tidak didukung ({0}). Gunakan file .md, .markdown, atau .txt.", file.name);
+      } else {
+        cur.error = t("Ukuran file terlalu besar (maksimal 1 MB).");
+      }
+      render();
+      return;
+    }
+
+    try {
+      const text = await file.text();
+      if (modal !== cur) return;
+      const memberInfos = getGroupMemberInfos(cur.group);
+      const result = parseGroupKnowledgeMarkdown(text, memberInfos, file.name);
+      if (!result.ok) {
+        cur.error =
+          result.fatalError.code === "empty_file"
+            ? t("File Markdown kosong. Sertakan bagian seperti ## Konteks Bersama, ## Keahlian Bersama, ## Peran & Sesi, atau ## Aturan Situs.")
+            : t("Tidak ada judul bagian yang dikenali. Gunakan judul # atau ## seperti Konteks Bersama, Keahlian Bersama, Peran & Sesi, atau Aturan Situs.");
+        render();
+        return;
+      }
+      cur.error = undefined;
+      cur.mdImportPreview = result.preview;
+      render();
+    } catch (err) {
+      if (modal !== cur) return;
+      cur.error = t("Gagal membaca file Markdown: {0}", String(err));
+      render();
+    }
+  });
+
+  document.querySelector("#modal-knowledge-download-tpl-btn")?.addEventListener("click", async () => {
+    const cur = modal;
+    if (cur.kind !== "group-knowledge" || cur.saving) return;
+    const memberInfos = getGroupMemberInfos(cur.group);
+    const content = generateKnowledgeTemplateMarkdown(cur.group.name, memberInfos);
+    const filename = "template-pengetahuan-grup.md";
+    try {
+      const res = await invoke<{
+        filename: string;
+        savedPath: string | null;
+        downloadId: number | null;
+      }>("export_chat_markdown", { filename, content });
+      if (res.savedPath) {
+        if (snapshot) {
+          snapshot.notice = t("Template diunduh ke: {0}", res.savedPath);
+          rerenderPreservingScroll();
+        }
+        return;
+      }
+      const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = res.filename || filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      await navigator.clipboard.writeText(content).catch(() => {});
+      if (snapshot) {
+        snapshot.notice = t("Template Markdown berhasil diunduh (dan disalin ke papan klip).");
+        rerenderPreservingScroll();
+      }
+    } catch (err) {
+      if (modal === cur) {
+        cur.error = t("Gagal mengunduh template: {0}", String(err));
+        render();
+      }
+    }
+  });
+
+  document.querySelectorAll<HTMLTextAreaElement>("[data-preview-section]").forEach((ta) => {
+    ta.addEventListener("input", () => {
+      if (modal.kind !== "group-knowledge" || !modal.mdImportPreview) return;
+      const key = ta.dataset.previewSection as KnowledgeSectionKey | undefined;
+      if (!key) return;
+      modal.mdImportPreview.rawSections[key] = ta.value;
+      const memberInfos = getGroupMemberInfos(modal.group);
+      const nextPreview = validatePreviewSections(modal.mdImportPreview, memberInfos);
+      modal.mdImportPreview = nextPreview;
+
+      const counterEl = document.querySelector<HTMLElement>(`#preview-counter-${key}`);
+      if (counterEl) {
+        if (key === "context") {
+          counterEl.textContent = `${nextPreview.rawSections.context.trim().length}/${MAX_SHARED_CONTEXT_CHARS}`;
+        } else if (key === "skills") {
+          const skillsParsed = parseSkillsSection(nextPreview.rawSections.skills);
+          counterEl.textContent = t("{0} skill (maks {1})", skillsParsed.length, MAX_SHARED_SKILLS_COUNT);
+        } else if (key === "roles") {
+          const rolesParsed = parseRolesSection(nextPreview.rawSections.roles, memberInfos);
+          counterEl.textContent = t("{0} cocok (maks {1} kar)", rolesParsed.matched.length, MAX_MEMBER_ROLE_CHARS);
+        } else {
+          counterEl.textContent = t("{0} karakter", nextPreview.rawSections.siteRules.trim().length);
+        }
+        const isOver = nextPreview.validationErrors.some((e) => e.section === key);
+        counterEl.classList.toggle("over-limit", isOver);
+      }
+
+      const applyBtn = document.querySelector<HTMLButtonElement>("#modal-preview-apply-btn");
+      if (applyBtn) {
+        const hasAny = (Object.values(nextPreview.presentSections) as boolean[]).some(Boolean);
+        applyBtn.disabled = nextPreview.validationErrors.length > 0 || !hasAny;
+      }
+
+      const errBox = document.querySelector<HTMLElement>("#preview-validation-errors");
+      if (nextPreview.validationErrors.length === 0) {
+        errBox?.remove();
+      } else {
+        const itemsHtml = nextPreview.validationErrors
+          .map((err) => {
+            if (err.code === "context_too_long") {
+              return `<li>${tHtml("Konteks bersama melebihi batas: {0}/{1} karakter.", err.count, err.limit)}</li>`;
+            }
+            if (err.code === "too_many_skills") {
+              return `<li>${tHtml("Keahlian bersama melebihi batas: {0}/{1} item.", err.count, err.limit)}</li>`;
+            }
+            if (err.code === "skill_name_too_long") {
+              return `<li>${tHtml("Nama keahlian «{0}» melebihi batas: {1}/{2} karakter.", escapeHtml(err.name), err.count, err.limit)}</li>`;
+            }
+            if (err.code === "skill_content_too_long") {
+              return `<li>${tHtml("Isi keahlian «{0}» melebihi batas: {1}/{2} karakter.", escapeHtml(err.name), err.count, err.limit)}</li>`;
+            }
+            if (err.code === "skill_content_empty") {
+              return `<li>${tHtml("Isi keahlian «{0}» tidak boleh kosong.", escapeHtml(err.name))}</li>`;
+            }
+            return `<li>${tHtml("Peran «{0}» melebihi batas: {1}/{2} karakter.", escapeHtml(err.heading), err.count, err.limit)}</li>`;
+          })
+          .join("");
+        if (errBox) {
+          errBox.innerHTML = `<div class="knowledge-preview-box-title">${tHtml("Batas Validasi Terlampaui")}</div><ul>${itemsHtml}</ul>`;
+        } else {
+          const previewWrap = document.querySelector(".knowledge-import-preview");
+          if (previewWrap) {
+            const div = document.createElement("div");
+            div.id = "preview-validation-errors";
+            div.className = "knowledge-preview-errors";
+            div.setAttribute("role", "alert");
+            div.innerHTML = `<div class="knowledge-preview-box-title">${tHtml("Batas Validasi Terlampaui")}</div><ul>${itemsHtml}</ul>`;
+            previewWrap.parentElement?.insertBefore(div, previewWrap);
+          }
+        }
+      }
+    });
+  });
+
+  document.querySelector("#modal-preview-cancel-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "group-knowledge") return;
+    modal.mdImportPreview = null;
+    modal.error = undefined;
+    render();
+  });
+
+  document.querySelector("#modal-preview-apply-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "group-knowledge" || !modal.mdImportPreview) return;
+    const memberInfos = getGroupMemberInfos(modal.group);
+    const validated = validatePreviewSections(modal.mdImportPreview, memberInfos);
+    modal.mdImportPreview = validated;
+    if (validated.validationErrors.length > 0) {
+      render();
+      return;
+    }
+    const applied = applyPreviewToKnowledgeDrafts(
+      validated,
+      {
+        contextDraft: modal.contextDraft,
+        skillsDraft: modal.skillsDraft,
+        rolesDraft: modal.rolesDraft,
+        adaptersJsonDraft: modal.adaptersJsonDraft,
+      },
+      memberInfos
+    );
+    modal.contextDraft = applied.contextDraft;
+    modal.skillsDraft = applied.skillsDraft;
+    modal.rolesDraft = applied.rolesDraft;
+    modal.adaptersJsonDraft = applied.adaptersJsonDraft;
+    if (validated.presentSections.siteRules) {
+      modal.adaptersLoaded = true;
+      modal.adaptersDirtyFromImport = true;
+    }
+    modal.mdImportPreview = null;
+    modal.mdImportAppliedHint = true;
+    modal.error = undefined;
+    render();
+  });
+
   document.querySelectorAll<HTMLButtonElement>("[data-knowledge-tab]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       if (modal.kind !== "group-knowledge" || modal.saving) return;
@@ -14994,6 +15349,23 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             }))
             .filter((r) => r.role.length > 0 || Boolean(r.cueAgentUid)),
         });
+        if (saved && currentModal.adaptersDirtyFromImport) {
+          try {
+            const snap = await invoke<SiteAdaptersSnapshot>("save_site_adapter_overrides", {
+              rawJson: currentModal.adaptersJsonDraft,
+            });
+            if (modal === currentModal) {
+              currentModal.adaptersSnap = snap;
+              currentModal.adaptersJsonDraft = snap.overrideJson ?? "";
+              currentModal.adaptersDirtyFromImport = false;
+            }
+          } catch (err) {
+            saved = false;
+            if (modal === currentModal) {
+              currentModal.error = String(err);
+            }
+          }
+        }
       } finally {
         currentModal.saving = false;
         if (modal === currentModal && !saved) {
