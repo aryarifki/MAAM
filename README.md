@@ -17,6 +17,14 @@
 
 ---
 
+## Table of Contents
+
+- [Key Additions & Differences vs. Upstream](#key-additions--differences-vs-upstream)
+- [Core Features](#core-features)
+- [Documentation](#documentation)
+- [Building](#building)
+- [License & Attribution](#license--attribution)
+
 ## Key Additions & Differences vs. Upstream
 
 | Area | Upstream (`ldjx7/multi-agent-account-manager`) | This Fork (`aryarifki/MAAM`) |
@@ -85,3 +93,7 @@ node scripts/test-group-knowledge-markdown.mjs
 ## License & Attribution
 
 Licensed under the **Apache License 2.0** (see [LICENSE](LICENSE)), adapted from [`ldjx7/multi-agent-account-manager`](https://github.com/ldjx7/multi-agent-account-manager).
+
+---
+
+<p align="center">Maintained by <a href="https://github.com/aryarifki">Arya Rifki</a> · <a href="https://avenia.my.id">avenia.my.id</a></p>
