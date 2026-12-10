@@ -1,3 +1,14 @@
+<p align="center">
+  <img src="assets/banner.png" alt="MAAM — Multi-Agent Account Manager" width="100%" />
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Platform-Android%2010%2B%20%7C%20Desktop-E05A2B?style=flat-square&logo=rust&logoColor=white" alt="Platform: Android 10+ | Desktop" />
+  <img src="https://img.shields.io/badge/Core-Rust-11161D?style=flat-square&logo=rust&logoColor=white" alt="Core: Rust" />
+  <img src="https://img.shields.io/github/license/aryarifki/MAAM?style=flat-square" alt="License" />
+  <img src="https://img.shields.io/github/stars/aryarifki/MAAM?style=flat-square" alt="GitHub Stars" />
+</p>
+
 # Muse Account Manager (MAAM)
 
 **Muse Account Manager (MAAM)** is an Android-focused (**Android 10+ / API 29**, `arm64-v8a`) multi-account AI assistant manager built with **Tauri 2 + Rust + TypeScript**. It provides **full session isolation**, **fast account switching**, **real-time quota tracking**, **native protocol channels**, **multi-AI collaboration groups**, and **per-account proxy routing**.
